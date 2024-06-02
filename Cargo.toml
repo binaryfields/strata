@@ -1,0 +1,10 @@
+[package]
+name = "strata"
+version = "0.0.1"
+edition = "2021"
+description = "Keyboard-driven TUI file manager"
+
+[dependencies]
+crossterm = "0.27"
+ratatui = "0.26.3"
+whoami = "1"
