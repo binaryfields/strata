@@ -1,7 +1,10 @@
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::dir::{DirSnapshot, FileEntry};
+use crate::dir::{DirSnapshot, EntryKind, FileEntry, LinkState};
 use crate::key::{Code, Key, Modifiers};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -12,7 +15,10 @@ pub enum Control {
 
 pub struct App {
     snapshot: DirSnapshot,
+    parent: Option<DirSnapshot>,
+    preview: PreviewPane,
     cursor: usize,
+    last_cursor: HashMap<PathBuf, OsString>,
     page_rows: usize,
     status: Option<String>,
 }
@@ -20,12 +26,18 @@ pub struct App {
 impl App {
     pub fn new(cwd: PathBuf) -> io::Result<App> {
         let snapshot = DirSnapshot::read(&cwd)?;
-        Ok(App {
+        let parent = cwd.parent().and_then(|p| DirSnapshot::read(p).ok());
+        let mut app = App {
             snapshot,
+            parent,
+            preview: PreviewPane::default(),
             cursor: 0,
+            last_cursor: HashMap::new(),
             page_rows: 20,
             status: None,
-        })
+        };
+        app.refresh_preview();
+        Ok(app)
     }
 
     pub fn entries(&self) -> &[FileEntry] {
@@ -34,6 +46,20 @@ impl App {
 
     pub fn cwd(&self) -> &Path {
         &self.snapshot.path
+    }
+
+    pub fn parent(&self) -> Option<&[FileEntry]> {
+        self.parent.as_ref().map(|parent| parent.entries.as_slice())
+    }
+
+    pub fn parent_cursor(&self) -> Option<usize> {
+        let parent = &self.parent.as_ref()?.entries;
+        let name = self.snapshot.path.file_name()?;
+        parent.iter().position(|e| e.name == name)
+    }
+
+    pub fn preview(&self) -> &PreviewPane {
+        &self.preview
     }
 
     pub fn cursor(&self) -> usize {
@@ -55,6 +81,8 @@ impl App {
             Code::Char('d') if mods.ctrl => self.move_cursor_by(self.half_page()),
             Code::PageUp if plain => self.move_cursor_by(-self.half_page() * 2),
             Code::PageDown if plain => self.move_cursor_by(self.half_page() * 2),
+            Code::Left if plain => self.go_parent(),
+            Code::Right | Code::Enter if plain => self.descend(),
             Code::Char('q') if plain => return Control::Quit,
             Code::Char('c') if mods.ctrl => return Control::Quit,
             _ => {}
@@ -66,6 +94,27 @@ impl App {
         self.page_rows = rows.max(1);
     }
 
+    fn go_parent(&mut self) {
+        let parent = match self.snapshot.path.parent() {
+            Some(parent) => parent,
+            None => return,
+        };
+        let child = self.snapshot.path.file_name().map(OsString::from);
+        self.enter_dir(parent.to_path_buf(), child);
+    }
+
+    fn descend(&mut self) {
+        let entry = match self.snapshot.entries.get(self.cursor) {
+            Some(entry) => entry,
+            None => return,
+        };
+        if entry.kind != EntryKind::Dir {
+            return;
+        }
+        let target = self.snapshot.path.join(&entry.name);
+        self.enter_dir(target, None);
+    }
+
     fn half_page(&self) -> isize {
         (self.page_rows / 2).max(1) as isize
     }
@@ -75,6 +124,90 @@ impl App {
             return;
         }
         let max = self.snapshot.entries.len() - 1;
-        self.cursor = self.cursor.saturating_add_signed(delta).min(max);
+        let next = self.cursor.saturating_add_signed(delta).min(max);
+        if next != self.cursor {
+            self.cursor = next;
+            self.refresh_preview();
+        }
     }
+
+    fn enter_dir(&mut self, path: PathBuf, focus: Option<OsString>) {
+        let snapshot = match DirSnapshot::read(&path) {
+            Ok(snapshot) => snapshot,
+            Err(err) => {
+                self.status = Some(format!("cannot open {}: {err}", path.display()));
+                return;
+            }
+        };
+        if let Some(entry) = self.snapshot.entries.get(self.cursor) {
+            self.last_cursor
+                .insert(self.snapshot.path.clone(), entry.name.clone());
+        }
+        self.snapshot = snapshot;
+        self.parent = self
+            .snapshot
+            .path
+            .parent()
+            .and_then(|p| DirSnapshot::read(p).ok());
+        self.cursor = self.cursor_for(focus);
+        self.refresh_preview();
+    }
+
+    fn cursor_for(&self, focus: Option<OsString>) -> usize {
+        let find = |name: &OsString| self.snapshot.entries.iter().position(|e| &e.name == name);
+        if let Some(index) = focus.as_ref().and_then(find) {
+            return index;
+        }
+        match self.last_cursor.get(&self.snapshot.path) {
+            Some(name) => find(name).unwrap_or_else(|| self.clamped_cursor()),
+            None => 0,
+        }
+    }
+
+    fn clamped_cursor(&self) -> usize {
+        if self.snapshot.entries.is_empty() {
+            0
+        } else {
+            self.cursor.min(self.snapshot.entries.len() - 1)
+        }
+    }
+
+    fn refresh_preview(&mut self) {
+        self.preview = match self.snapshot.entries.get(self.cursor) {
+            None => PreviewPane::default(),
+            Some(entry) => {
+                let path = self.snapshot.path.join(&entry.name);
+                let link = entry
+                    .is_symlink()
+                    .then(|| fs::read_link(&path).ok())
+                    .flatten();
+                let body = match entry.kind {
+                    EntryKind::Dir => match DirSnapshot::read(&path) {
+                        Ok(snapshot) => PreviewBody::Dir(snapshot),
+                        Err(err) => PreviewBody::Error(err.to_string()),
+                    },
+                    _ if entry.link == LinkState::Broken => {
+                        PreviewBody::Error("dangling symlink".into())
+                    }
+                    EntryKind::File => PreviewBody::None,
+                };
+                PreviewPane { link, body }
+            }
+        };
+    }
+}
+
+#[derive(Default)]
+pub struct PreviewPane {
+    #[allow(dead_code)]
+    pub link: Option<PathBuf>,
+    pub body: PreviewBody,
+}
+
+#[derive(Default)]
+pub enum PreviewBody {
+    #[default]
+    None,
+    Dir(DirSnapshot),
+    Error(String),
 }

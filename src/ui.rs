@@ -6,9 +6,10 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
 use ratatui::Frame;
 
-use crate::app::App;
+use crate::app::{App, PreviewBody, PreviewPane};
 use crate::dir::{EntryKind, FileEntry, LinkState};
 
+const PARENT_HIGHLIGHT: Modifier = Modifier::REVERSED.union(Modifier::DIM);
 const CURSOR_HIGHLIGHT: Modifier = Modifier::REVERSED;
 const THREE_PANE_MIN_WIDTH: u16 = 80;
 
@@ -23,13 +24,16 @@ pub fn draw(frame: &mut Frame, app: &App) {
         Constraint::Length(1),
     ])
     .areas(frame.size());
-    let (_parent, current, _preview) = pane_areas(panes);
+    let (parent, current, preview) = pane_areas(panes);
 
     let home = std::env::home_dir();
     frame.render_widget(
         path_line(app.cwd(), app.entries().get(app.cursor()), home.as_deref()),
         path_row,
     );
+    if let (Some(area), Some(entries)) = (parent, app.parent()) {
+        render_list(frame, area, entries, app.parent_cursor(), PARENT_HIGHLIGHT);
+    }
     render_list(
         frame,
         current,
@@ -37,6 +41,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         Some(app.cursor()),
         CURSOR_HIGHLIGHT,
     );
+    render_preview(frame, preview, app.preview());
     frame.render_widget(status_line(app), status_row);
 }
 
@@ -60,6 +65,21 @@ fn pane_areas(area: Rect) -> (Option<Rect>, Rect, Rect) {
         .horizontal_margin(1)
         .areas(area);
         (Some(parent), current, preview)
+    }
+}
+
+fn render_preview(frame: &mut Frame, area: Rect, preview: &PreviewPane) {
+    match &preview.body {
+        PreviewBody::None => {}
+        PreviewBody::Dir(snapshot) => {
+            render_list(frame, area, &snapshot.entries, None, CURSOR_HIGHLIGHT)
+        }
+        PreviewBody::Error(msg) => {
+            frame.render_widget(
+                Line::from(format!(" {msg}")).style(Style::new().fg(Color::Red)),
+                area,
+            );
+        }
     }
 }
 
