@@ -6,8 +6,9 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
 use ratatui::Frame;
 
-use crate::app::{App, PreviewBody, PreviewPane};
+use crate::app::App;
 use crate::dir::{EntryKind, FileEntry, LinkState};
+use crate::preview::{self, FileContent, Preview};
 
 const PARENT_HIGHLIGHT: Modifier = Modifier::REVERSED.union(Modifier::DIM);
 const CURSOR_HIGHLIGHT: Modifier = Modifier::REVERSED;
@@ -68,17 +69,51 @@ fn pane_areas(area: Rect) -> (Option<Rect>, Rect, Rect) {
     }
 }
 
-fn render_preview(frame: &mut Frame, area: Rect, preview: &PreviewPane) {
+fn render_preview(frame: &mut Frame, area: Rect, preview: &Preview) {
+    let mut body_area = area;
+    if let Some(target) = &preview.link {
+        let label = truncate_to_width(&format!(" -> {}", target.display()), area.width as usize);
+        frame.render_widget(
+            Line::from(label).style(Style::new().fg(Color::Cyan)),
+            Rect { height: 1, ..area },
+        );
+        body_area = Rect {
+            y: area.y + 1,
+            height: area.height.saturating_sub(1),
+            ..area
+        };
+    }
     match &preview.body {
-        PreviewBody::None => {}
-        PreviewBody::Dir(snapshot) => {
-            render_list(frame, area, &snapshot.entries, None, CURSOR_HIGHLIGHT)
+        preview::Body::None => {}
+        preview::Body::Dir(snapshot) => {
+            render_list(frame, body_area, &snapshot.entries, None, CURSOR_HIGHLIGHT)
         }
-        PreviewBody::Error(msg) => {
+        preview::Body::File(content) => render_file(frame, body_area, content),
+        preview::Body::Error(msg) => {
             frame.render_widget(
                 Line::from(format!(" {msg}")).style(Style::new().fg(Color::Red)),
+                body_area,
+            );
+        }
+    }
+}
+
+fn render_file(frame: &mut Frame, area: Rect, content: &FileContent) {
+    match content {
+        FileContent::Binary { size } => {
+            frame.render_widget(
+                Line::from(format!(" binary \u{b7} {}", format_size(*size))).dim(),
                 area,
             );
+        }
+        FileContent::Text(lines) => {
+            let width = (area.width as usize).saturating_sub(1);
+            let text: Vec<Line> = lines
+                .iter()
+                .take(area.height as usize)
+                .map(|l| Line::from(format!(" {}", truncate_to_width(l, width))))
+                .collect();
+            frame.render_widget(Text::from(text), area);
         }
     }
 }
@@ -215,6 +250,23 @@ fn truncate_to_width(s: &str, max: usize) -> String {
 
 fn display_width(s: &str) -> usize {
     s.chars().count()
+}
+
+fn format_size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KiB", "MiB", "GiB", "TiB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    loop {
+        value /= 1024.0;
+        if value < 1024.0 || unit == UNITS.len() - 1 {
+            break;
+        }
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
 }
 
 // ---- Paging ----

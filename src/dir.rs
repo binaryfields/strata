@@ -1,8 +1,10 @@
 use std::cmp::Ordering;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+
+pub const PREVIEW_CAP: usize = 64 * 1024;
 
 const FILE_TYPE: u32 = 0o170000;
 const REGULAR_FILE: u32 = 0o100000;
@@ -117,4 +119,18 @@ fn mode_bits(meta: &fs::Metadata) -> u32 {
 #[cfg(not(unix))]
 fn mode_bits(_meta: &fs::Metadata) -> u32 {
     0
+}
+
+pub fn read_prefix(path: &Path, max_bytes: usize) -> io::Result<(Vec<u8>, u64)> {
+    let meta = fs::metadata(path)?;
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    let file = fs::File::open(path)?;
+    let mut head = Vec::new();
+    file.take(max_bytes as u64).read_to_end(&mut head)?;
+    Ok((head, meta.len()))
 }

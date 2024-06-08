@@ -19,6 +19,7 @@ use crate::key::{Code, Key, Modifiers};
 mod app;
 mod dir;
 mod key;
+mod preview;
 mod ui;
 
 fn main() -> ExitCode {
@@ -68,15 +69,25 @@ fn start_dir() -> io::Result<PathBuf> {
 }
 
 fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) -> io::Result<()> {
+    let perf = std::env::var_os("STRATA_PERF").is_some();
     loop {
+        let start = std::time::Instant::now();
         terminal.draw(|frame| ui::draw(frame, app))?;
+        if perf {
+            eprintln!("draw {}us", start.elapsed().as_micros());
+        }
         app.set_page_rows(ui::page_rows(terminal.size()?.height));
         if let Event::Key(event) = event::read()? {
             let combo = match key_from_event(event) {
                 Some(combo) => combo,
                 None => continue,
             };
-            match app.handle_key(combo) {
+            let start = std::time::Instant::now();
+            let outcome = app.handle_key(combo);
+            if perf {
+                eprintln!("key {}us", start.elapsed().as_micros());
+            }
+            match outcome {
                 Control::Continue => {}
                 Control::Quit => return Ok(()),
             }

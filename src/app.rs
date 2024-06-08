@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::dir::{DirSnapshot, EntryKind, FileEntry, LinkState};
+use crate::dir::{DirSnapshot, EntryKind, FileEntry};
 use crate::key::{Code, Key, Modifiers};
+use crate::preview::{self, Preview};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Control {
@@ -16,7 +16,7 @@ pub enum Control {
 pub struct App {
     snapshot: DirSnapshot,
     parent: Option<DirSnapshot>,
-    preview: PreviewPane,
+    preview: Preview,
     cursor: usize,
     last_cursor: HashMap<PathBuf, OsString>,
     page_rows: usize,
@@ -30,7 +30,7 @@ impl App {
         let mut app = App {
             snapshot,
             parent,
-            preview: PreviewPane::default(),
+            preview: Preview::default(),
             cursor: 0,
             last_cursor: HashMap::new(),
             page_rows: 20,
@@ -58,7 +58,7 @@ impl App {
         parent.iter().position(|e| e.name == name)
     }
 
-    pub fn preview(&self) -> &PreviewPane {
+    pub fn preview(&self) -> &Preview {
         &self.preview
     }
 
@@ -174,40 +174,8 @@ impl App {
 
     fn refresh_preview(&mut self) {
         self.preview = match self.snapshot.entries.get(self.cursor) {
-            None => PreviewPane::default(),
-            Some(entry) => {
-                let path = self.snapshot.path.join(&entry.name);
-                let link = entry
-                    .is_symlink()
-                    .then(|| fs::read_link(&path).ok())
-                    .flatten();
-                let body = match entry.kind {
-                    EntryKind::Dir => match DirSnapshot::read(&path) {
-                        Ok(snapshot) => PreviewBody::Dir(snapshot),
-                        Err(err) => PreviewBody::Error(err.to_string()),
-                    },
-                    _ if entry.link == LinkState::Broken => {
-                        PreviewBody::Error("dangling symlink".into())
-                    }
-                    EntryKind::File => PreviewBody::None,
-                };
-                PreviewPane { link, body }
-            }
+            None => Preview::default(),
+            Some(entry) => preview::build(&self.snapshot.path.join(&entry.name), entry),
         };
     }
-}
-
-#[derive(Default)]
-pub struct PreviewPane {
-    #[allow(dead_code)]
-    pub link: Option<PathBuf>,
-    pub body: PreviewBody,
-}
-
-#[derive(Default)]
-pub enum PreviewBody {
-    #[default]
-    None,
-    Dir(DirSnapshot),
-    Error(String),
 }
