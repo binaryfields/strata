@@ -3,13 +3,15 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::dir::{DirSnapshot, EntryKind, FileEntry};
+use crate::dir::{DirSnapshot, EntryKind, FileEntry, LinkState};
 use crate::key::{Code, Key, Modifiers};
-use crate::preview::{self, Preview};
+use crate::preview::{self, FileContent, Preview};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Control {
     Continue,
+    OpenEditor(PathBuf),
+    OpenExternal(PathBuf),
     Quit,
 }
 
@@ -70,6 +72,10 @@ impl App {
         self.status.as_deref()
     }
 
+    pub fn set_status(&mut self, msg: String) {
+        self.status = Some(msg);
+    }
+
     pub fn handle_key(&mut self, key: Key) -> Control {
         self.status = None;
         let mods = key.mods;
@@ -82,7 +88,8 @@ impl App {
             Code::PageUp if plain => self.move_cursor_by(-self.half_page() * 2),
             Code::PageDown if plain => self.move_cursor_by(self.half_page() * 2),
             Code::Left if plain => self.go_parent(),
-            Code::Right | Code::Enter if plain => self.descend(),
+            Code::Right | Code::Enter if plain => return self.activate(),
+            Code::Char('o') if plain => return self.open_external(),
             Code::Char('q') if plain => return Control::Quit,
             Code::Char('c') if mods.ctrl => return Control::Quit,
             _ => {}
@@ -94,6 +101,15 @@ impl App {
         self.page_rows = rows.max(1);
     }
 
+    pub fn refresh(&mut self) {
+        let focus = self
+            .snapshot
+            .entries
+            .get(self.cursor)
+            .map(|e| e.name.clone());
+        self.enter_dir(self.snapshot.path.clone(), focus);
+    }
+
     fn go_parent(&mut self) {
         let parent = match self.snapshot.path.parent() {
             Some(parent) => parent,
@@ -103,16 +119,26 @@ impl App {
         self.enter_dir(parent.to_path_buf(), child);
     }
 
-    fn descend(&mut self) {
+    fn activate(&mut self) -> Control {
         let entry = match self.snapshot.entries.get(self.cursor) {
-            Some(entry) => entry,
-            None => return,
+            Some(entry) if entry.link != LinkState::Broken => entry,
+            _ => return Control::Continue,
         };
-        if entry.kind != EntryKind::Dir {
-            return;
+        match entry.kind {
+            EntryKind::Dir => {
+                let target = self.snapshot.path.join(&entry.name);
+                self.enter_dir(target, None);
+                Control::Continue
+            }
+            EntryKind::File => self.open_file(),
         }
-        let target = self.snapshot.path.join(&entry.name);
-        self.enter_dir(target, None);
+    }
+
+    fn open_external(&mut self) -> Control {
+        match self.snapshot.entries.get(self.cursor) {
+            Some(entry) => Control::OpenExternal(self.snapshot.path.join(&entry.name)),
+            None => Control::Continue,
+        }
     }
 
     fn half_page(&self) -> isize {
@@ -128,6 +154,24 @@ impl App {
         if next != self.cursor {
             self.cursor = next;
             self.refresh_preview();
+        }
+    }
+
+    fn open_file(&mut self) -> Control {
+        let path = self
+            .snapshot
+            .path
+            .join(&self.snapshot.entries[self.cursor].name);
+        match &self.preview.body {
+            preview::Body::File(FileContent::Binary { .. }) => {
+                self.status = Some("binary - o opens it".into());
+                Control::Continue
+            }
+            preview::Body::Error(err) => {
+                self.status = Some(err.clone());
+                Control::Continue
+            }
+            _ => Control::OpenEditor(path),
         }
     }
 

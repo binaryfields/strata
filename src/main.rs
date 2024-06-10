@@ -1,8 +1,8 @@
 use std::fs;
 use std::io;
 use std::panic;
-use std::path::PathBuf;
-use std::process::ExitCode;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
 
 use crossterm::cursor;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -89,6 +89,17 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App) -> 
             }
             match outcome {
                 Control::Continue => {}
+                Control::OpenEditor(path) => {
+                    if let Some(err) = open_editor(terminal, &path)? {
+                        app.set_status(err);
+                    }
+                    app.refresh();
+                }
+                Control::OpenExternal(path) => {
+                    if let Some(err) = open_external(&path) {
+                        app.set_status(err);
+                    }
+                }
                 Control::Quit => return Ok(()),
             }
         }
@@ -119,6 +130,56 @@ fn key_from_event(event: KeyEvent) -> Option<Key> {
         },
         code,
     })
+}
+
+fn open_editor(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    path: &Path,
+) -> io::Result<Option<String>> {
+    execute!(io::stdout(), LeaveAlternateScreen)?;
+    disable_raw_mode()?;
+    let (program, args) = editor_command();
+    let result = Command::new(&program).args(&args).arg(path).status();
+    enable_raw_mode()?;
+    execute!(io::stdout(), EnterAlternateScreen)?;
+    terminal.clear()?;
+    Ok(match result {
+        Ok(status) if status.success() => None,
+        Ok(status) => Some(format!("{program} exited with {status}")),
+        Err(err) => Some(format!("cannot run {program}: {err}")),
+    })
+}
+
+fn editor_command() -> (String, Vec<String>) {
+    for var in ["VISUAL", "EDITOR"] {
+        if let Some(value) = std::env::var_os(var) {
+            let value = value.to_string_lossy();
+            let mut parts = value.split_whitespace().map(str::to_owned);
+            if let Some(program) = parts.next() {
+                return (program, parts.collect());
+            }
+        }
+    }
+    ("vi".to_owned(), Vec::new())
+}
+
+fn open_external(path: &Path) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    const OPENER: &str = "open";
+    #[cfg(not(target_os = "macos"))]
+    const OPENER: &str = "xdg-open";
+
+    let result = Command::new(OPENER)
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    match result {
+        Ok(status) if status.success() => None,
+        Ok(status) => Some(format!("{OPENER} exited with {status}")),
+        Err(err) => Some(format!("cannot run {OPENER}: {err}")),
+    }
 }
 
 fn restore_terminal() {
