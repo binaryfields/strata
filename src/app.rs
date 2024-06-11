@@ -6,6 +6,47 @@ use std::path::{Path, PathBuf};
 use crate::dir::{DirSnapshot, EntryKind, FileEntry, LinkState};
 use crate::key::{Code, Key, Modifiers};
 use crate::preview::{self, FileContent, Preview};
+use crate::terminal::{self, TerminalGuard};
+use crate::{open, ui};
+
+pub fn run(cwd: PathBuf) -> io::Result<()> {
+    let _guard = TerminalGuard::new()?;
+    let mut terminal = terminal::open()?;
+    let mut app = App::new(cwd)?;
+    let perf = std::env::var_os("STRATA_PERF").is_some();
+    loop {
+        let start = std::time::Instant::now();
+        terminal.draw(|frame| ui::draw(frame, &app))?;
+        if perf {
+            eprintln!("draw {}us", start.elapsed().as_micros());
+        }
+        app.set_page_rows(ui::page_rows(terminal.size()?.height));
+        let combo = match terminal::next_key()? {
+            Some(combo) => combo,
+            None => continue,
+        };
+        let start = std::time::Instant::now();
+        let outcome = app.handle_key(combo);
+        if perf {
+            eprintln!("key {}us", start.elapsed().as_micros());
+        }
+        match outcome {
+            Control::Continue => {}
+            Control::OpenEditor(path) => {
+                if let Err(err) = open::in_editor(&mut terminal, &path)? {
+                    app.set_status(err);
+                }
+                app.refresh();
+            }
+            Control::OpenExternal(path) => {
+                if let Err(err) = open::in_desktop(&path) {
+                    app.set_status(err);
+                }
+            }
+            Control::Quit => return Ok(()),
+        }
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Control {
