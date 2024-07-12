@@ -4,8 +4,12 @@ use std::process::{Command, Stdio};
 
 use crate::terminal::{self, Term};
 
-pub fn in_editor(terminal: &mut Term, path: &Path) -> io::Result<Result<(), String>> {
-    let (program, args) = editor_command();
+pub fn in_editor(
+    terminal: &mut Term,
+    path: &Path,
+    configured_editor: &str,
+) -> io::Result<Result<(), String>> {
+    let (program, args) = editor_command(configured_editor);
     let result = terminal::with_suspended(terminal, || {
         Command::new(&program).args(&args).arg(path).status()
     })?;
@@ -16,14 +20,15 @@ pub fn in_editor(terminal: &mut Term, path: &Path) -> io::Result<Result<(), Stri
     })
 }
 
-fn editor_command() -> (String, Vec<String>) {
-    for var in ["VISUAL", "EDITOR"] {
-        if let Some(value) = std::env::var_os(var) {
-            let value = value.to_string_lossy();
-            let mut parts = value.split_whitespace().map(str::to_owned);
-            if let Some(program) = parts.next() {
-                return (program, parts.collect());
-            }
+fn editor_command(configured_editor: &str) -> (String, Vec<String>) {
+    let from_env = ["VISUAL", "EDITOR"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(|value| value.to_string_lossy().into_owned());
+    for line in std::iter::once(configured_editor.to_owned()).chain(from_env) {
+        let mut parts = line.split_whitespace().map(str::to_owned);
+        if let Some(program) = parts.next() {
+            return (program, parts.collect());
         }
     }
     ("vi".to_owned(), Vec::new())

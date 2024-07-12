@@ -3,16 +3,20 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::dir::{DirSnapshot, EntryKind, FileEntry, LinkState};
+use crate::config::Config;
+use crate::dir::{DirSnapshot, EntryKind, FileEntry, LinkState, ListOptions};
 use crate::key::{Code, Key, Modifiers};
 use crate::preview::{self, FileContent, Preview};
 use crate::terminal::{self, TerminalGuard};
 use crate::{open, ui};
 
-pub fn run(cwd: PathBuf) -> io::Result<()> {
+pub fn run(cwd: PathBuf, config: Config, notice: Option<String>) -> io::Result<()> {
     let _guard = TerminalGuard::new()?;
     let mut terminal = terminal::open()?;
-    let mut app = App::new(cwd)?;
+    let mut app = App::new(cwd, config)?;
+    if let Some(notice) = notice {
+        app.set_status(notice);
+    }
     let perf = std::env::var_os("STRATA_PERF").is_some();
     loop {
         let start = std::time::Instant::now();
@@ -33,7 +37,8 @@ pub fn run(cwd: PathBuf) -> io::Result<()> {
         match outcome {
             Control::Continue => {}
             Control::OpenEditor(path) => {
-                if let Err(err) = open::in_editor(&mut terminal, &path)? {
+                let configured_editor = app.config().open.editor.clone();
+                if let Err(err) = open::in_editor(&mut terminal, &path, &configured_editor)? {
                     app.set_status(err);
                 }
                 app.refresh();
@@ -57,6 +62,7 @@ pub enum Control {
 }
 
 pub struct App {
+    config: Config,
     snapshot: DirSnapshot,
     parent: Option<DirSnapshot>,
     preview: Preview,
@@ -67,10 +73,17 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cwd: PathBuf) -> io::Result<App> {
-        let snapshot = DirSnapshot::read(&cwd)?;
-        let parent = cwd.parent().and_then(|p| DirSnapshot::read(p).ok());
+    pub fn new(cwd: PathBuf, config: Config) -> io::Result<App> {
+        let options = ListOptions {
+            show_hidden: config.ui.show_hidden,
+            sort: config.sort.clone(),
+        };
+        let snapshot = DirSnapshot::read(&cwd, &options)?;
+        let parent = cwd
+            .parent()
+            .and_then(|p| DirSnapshot::read(p, &options).ok());
         let mut app = App {
+            config,
             snapshot,
             parent,
             preview: Preview::default(),
@@ -81,6 +94,10 @@ impl App {
         };
         app.refresh_preview();
         Ok(app)
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.config
     }
 
     pub fn entries(&self) -> &[FileEntry] {
@@ -117,6 +134,8 @@ impl App {
         self.status = Some(msg);
     }
 
+    // ---- Input ----
+
     pub fn handle_key(&mut self, key: Key) -> Control {
         self.status = None;
         let mods = key.mods;
@@ -137,6 +156,8 @@ impl App {
         }
         Control::Continue
     }
+
+    // ---- Navigation ----
 
     pub fn set_page_rows(&mut self, rows: usize) {
         self.page_rows = rows.max(1);
@@ -217,7 +238,8 @@ impl App {
     }
 
     fn enter_dir(&mut self, path: PathBuf, focus: Option<OsString>) {
-        let snapshot = match DirSnapshot::read(&path) {
+        let options = self.config.list_options();
+        let snapshot = match DirSnapshot::read(&path, &options) {
             Ok(snapshot) => snapshot,
             Err(err) => {
                 self.status = Some(format!("cannot open {}: {err}", path.display()));
@@ -233,7 +255,7 @@ impl App {
             .snapshot
             .path
             .parent()
-            .and_then(|p| DirSnapshot::read(p).ok());
+            .and_then(|p| DirSnapshot::read(p, &options).ok());
         self.cursor = self.cursor_for(focus);
         self.refresh_preview();
     }
@@ -258,9 +280,17 @@ impl App {
     }
 
     fn refresh_preview(&mut self) {
+        if !self.config.preview.enabled {
+            self.preview = Preview::default();
+            return;
+        }
         self.preview = match self.snapshot.entries.get(self.cursor) {
             None => Preview::default(),
-            Some(entry) => preview::build(&self.snapshot.path.join(&entry.name), entry),
+            Some(entry) => preview::build(
+                &self.snapshot.path.join(&entry.name),
+                entry,
+                &self.config.preview_options(),
+            ),
         };
     }
 }

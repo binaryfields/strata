@@ -25,7 +25,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         Constraint::Length(1),
     ])
     .areas(frame.size());
-    let (parent, current, preview) = pane_areas(panes);
+    let (parent, current, preview) = pane_areas(panes, app.config().ui.ratio);
 
     let home = std::env::home_dir();
     frame.render_widget(
@@ -48,25 +48,16 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
 // ---- Panes ----
 
-fn pane_areas(area: Rect) -> (Option<Rect>, Rect, Rect) {
-    if area.width < THREE_PANE_MIN_WIDTH {
-        let [current, preview] =
-            Layout::horizontal([Constraint::Ratio(3, 7), Constraint::Ratio(4, 7)])
-                .spacing(2)
-                .horizontal_margin(1)
-                .areas(area);
-        (None, current, preview)
-    } else {
-        let [parent, current, preview] = Layout::horizontal([
-            Constraint::Ratio(1, 8),
-            Constraint::Ratio(3, 8),
-            Constraint::Ratio(4, 8),
-        ])
+fn pane_areas(area: Rect, ratio: [u32; 3]) -> (Option<Rect>, Rect, Rect) {
+    let three = area.width >= THREE_PANE_MIN_WIDTH;
+    let ratio = &ratio[usize::from(!three)..];
+    let sum = ratio.iter().sum();
+    let panes = Layout::horizontal(ratio.iter().map(|&r| Constraint::Ratio(r, sum)))
         .spacing(2)
         .horizontal_margin(1)
-        .areas(area);
-        (Some(parent), current, preview)
-    }
+        .split(area);
+    let n = panes.len();
+    (three.then(|| panes[0]), panes[n - 2], panes[n - 1])
 }
 
 fn render_preview(frame: &mut Frame, area: Rect, preview: &Preview) {
