@@ -13,6 +13,7 @@ pub enum Code {
     Right,
     Enter,
     Esc,
+    Backspace,
     Home,
     End,
     PageUp,

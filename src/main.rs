@@ -7,6 +7,7 @@ mod config;
 mod dir;
 mod key;
 mod open;
+mod pattern;
 mod preview;
 mod sort;
 mod terminal;

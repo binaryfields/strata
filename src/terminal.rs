@@ -56,6 +56,7 @@ fn key_from_event(event: KeyEvent) -> Option<Key> {
         KeyCode::Right => Code::Right,
         KeyCode::Enter => Code::Enter,
         KeyCode::Esc => Code::Esc,
+        KeyCode::Backspace => Code::Backspace,
         KeyCode::Home => Code::Home,
         KeyCode::End => Code::End,
         KeyCode::PageUp => Code::PageUp,

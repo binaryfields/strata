@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::config::Config;
 use crate::dir::{DirSnapshot, EntryKind, FileEntry, LinkState, ListOptions};
 use crate::key::{Code, Key, Modifiers};
+use crate::pattern::{matches_filter, matches_search};
 use crate::preview::{self, FileContent, Preview};
 use crate::sort::Sort;
 use crate::terminal::{self, TerminalGuard};
@@ -65,6 +66,10 @@ pub enum Control {
 pub struct App {
     config: Config,
     snapshot: DirSnapshot,
+    visible_entries: Vec<FileEntry>,
+    mode: Mode,
+    filter: Option<String>,
+    search: Option<String>,
     parent: Option<DirSnapshot>,
     preview: Preview,
     cursor: usize,
@@ -87,7 +92,11 @@ impl App {
             .and_then(|p| DirSnapshot::read(p, &options).ok());
         let mut app = App {
             config,
+            visible_entries: snapshot.entries.clone(),
             snapshot,
+            mode: Mode::Normal,
+            filter: None,
+            search: None,
             parent,
             preview: Preview::default(),
             cursor: 0,
@@ -105,8 +114,8 @@ impl App {
         &self.config
     }
 
-    pub fn entries(&self) -> &[FileEntry] {
-        &self.snapshot.entries
+    pub fn visible_entries(&self) -> &[FileEntry] {
+        &self.visible_entries
     }
 
     pub fn cwd(&self) -> &Path {
@@ -135,6 +144,14 @@ impl App {
         self.help
     }
 
+    pub fn mode(&self) -> &Mode {
+        &self.mode
+    }
+
+    pub fn filter(&self) -> Option<&str> {
+        self.filter.as_deref()
+    }
+
     pub fn sort(&self) -> &Sort {
         &self.config.sort
     }
@@ -159,6 +176,9 @@ impl App {
             self.help = false;
             return Control::Continue;
         }
+        if matches!(self.mode, Mode::Input(_)) {
+            return self.handle_input_key(key);
+        }
         let mods = key.mods;
         let plain = mods == Modifiers::default();
         let shifted = !mods.ctrl && !mods.alt && !mods.meta;
@@ -170,13 +190,15 @@ impl App {
             Code::PageUp if plain => self.move_cursor_by(-self.half_page() * 2),
             Code::PageDown if plain => self.move_cursor_by(self.half_page() * 2),
             Code::Home if plain => self.move_cursor_to(0),
-            Code::End if plain => {
-                self.move_cursor_to(self.snapshot.entries.len().saturating_sub(1))
-            }
+            Code::End if plain => self.move_cursor_to(self.visible_entries.len().saturating_sub(1)),
             Code::Left if plain => self.go_parent(),
             Code::Right | Code::Enter if plain => return self.activate(),
             Code::Char('-') if plain => self.go_back(),
             Code::Char('~') if shifted => self.go_home(),
+            Code::Char('f') if plain => self.start_input(InputKind::Filter),
+            Code::Char('/') if plain => self.start_input(InputKind::Search),
+            Code::Char('n') if plain => self.repeat_search(1),
+            Code::Char('N') if shifted => self.repeat_search(-1),
             Code::Char('.') if plain => {
                 self.config.ui.show_hidden = !self.config.ui.show_hidden;
                 self.refresh();
@@ -194,9 +216,83 @@ impl App {
             Code::Char('?') if shifted => self.help = true,
             Code::Char('q') if plain => return Control::Quit,
             Code::Char('c') if mods.ctrl => return Control::Quit,
+            Code::Esc if plain => self.cancel(),
             _ => {}
         }
         Control::Continue
+    }
+
+    fn handle_input_key(&mut self, key: Key) -> Control {
+        let input = match &mut self.mode {
+            Mode::Input(input) => input,
+            _ => return Control::Continue,
+        };
+        let kind = input.kind;
+        match key.code {
+            Code::Esc => {
+                self.mode = Mode::Normal;
+                match kind {
+                    InputKind::Filter => {
+                        self.filter = None;
+                        self.apply_filter();
+                    }
+                    InputKind::Search => self.search = None,
+                }
+            }
+            Code::Enter => {
+                let text = input.text.clone();
+                self.mode = Mode::Normal;
+                if text.is_empty() {
+                    match kind {
+                        InputKind::Filter => {
+                            self.filter = None;
+                            self.apply_filter();
+                        }
+                        InputKind::Search => self.search = None,
+                    }
+                }
+            }
+            Code::Up => self.move_cursor_by(-1),
+            Code::Down => self.move_cursor_by(1),
+            Code::Backspace => {
+                input.text.pop();
+                self.handle_input_changed(kind);
+            }
+            Code::Char(c) if !key.mods.ctrl && !key.mods.alt && !key.mods.meta => {
+                input.text.push(c);
+                self.handle_input_changed(kind);
+            }
+            _ => {}
+        }
+        Control::Continue
+    }
+
+    fn handle_input_changed(&mut self, kind: InputKind) {
+        let input = match &self.mode {
+            Mode::Input(input) => input,
+            _ => return,
+        };
+        let text = input.text.clone();
+        match kind {
+            InputKind::Filter => {
+                self.filter = (!text.is_empty()).then_some(text);
+                self.apply_filter();
+            }
+            InputKind::Search => {
+                if text.is_empty() {
+                    self.search = None;
+                } else {
+                    self.search = Some(text.clone());
+                    if let Some(index) = self
+                        .visible_entries
+                        .iter()
+                        .position(|e| matches_search(&e.name, &text))
+                    {
+                        self.move_cursor_to(index);
+                    }
+                }
+            }
+        }
     }
 
     // ---- Navigation ----
@@ -207,8 +303,7 @@ impl App {
 
     pub fn refresh(&mut self) {
         let focus = self
-            .snapshot
-            .entries
+            .visible_entries
             .get(self.cursor)
             .map(|e| e.name.clone());
         self.enter_dir(self.snapshot.path.clone(), focus);
@@ -224,7 +319,7 @@ impl App {
     }
 
     fn activate(&mut self) -> Control {
-        let entry = match self.snapshot.entries.get(self.cursor) {
+        let entry = match self.visible_entries.get(self.cursor) {
             Some(entry) if entry.link != LinkState::Broken => entry,
             _ => return Control::Continue,
         };
@@ -250,8 +345,25 @@ impl App {
         }
     }
 
+    fn repeat_search(&mut self, step: isize) {
+        let pattern = match self.search.clone() {
+            Some(pattern) => pattern,
+            None => return,
+        };
+        let len = self.visible_entries.len();
+        let mut index = self.cursor;
+        for _ in 0..len {
+            index = (index as isize + step).rem_euclid(len as isize) as usize;
+            if matches_search(&self.visible_entries[index].name, &pattern) {
+                self.move_cursor_to(index);
+                return;
+            }
+        }
+        self.status = Some(format!("no match: {pattern}"));
+    }
+
     fn open_external(&mut self) -> Control {
-        match self.snapshot.entries.get(self.cursor) {
+        match self.visible_entries.get(self.cursor) {
             Some(entry) => Control::OpenExternal(self.snapshot.path.join(&entry.name)),
             None => Control::Continue,
         }
@@ -262,10 +374,10 @@ impl App {
     }
 
     fn move_cursor_by(&mut self, delta: isize) {
-        if self.snapshot.entries.is_empty() {
+        if self.visible_entries.is_empty() {
             return;
         }
-        let max = self.snapshot.entries.len() - 1;
+        let max = self.visible_entries.len() - 1;
         let next = self.cursor.saturating_add_signed(delta).min(max);
         if next != self.cursor {
             self.cursor = next;
@@ -274,10 +386,10 @@ impl App {
     }
 
     fn move_cursor_to(&mut self, index: usize) {
-        if self.snapshot.entries.is_empty() {
+        if self.visible_entries.is_empty() {
             return;
         }
-        let next = index.min(self.snapshot.entries.len() - 1);
+        let next = index.min(self.visible_entries.len() - 1);
         if next != self.cursor {
             self.cursor = next;
             self.refresh_preview();
@@ -288,7 +400,7 @@ impl App {
         let path = self
             .snapshot
             .path
-            .join(&self.snapshot.entries[self.cursor].name);
+            .join(&self.visible_entries[self.cursor].name);
         match &self.preview.body {
             preview::Body::File(FileContent::Binary { .. }) => {
                 self.status = Some("binary - o opens it".into());
@@ -311,14 +423,16 @@ impl App {
                 return;
             }
         };
-        if let Some(entry) = self.snapshot.entries.get(self.cursor) {
+        if let Some(entry) = self.visible_entries.get(self.cursor) {
             self.last_cursor
                 .insert(self.snapshot.path.clone(), entry.name.clone());
         }
         if path != self.snapshot.path {
             self.prev_cwd = Some(self.snapshot.path.clone());
+            self.filter = None;
         }
         self.snapshot = snapshot;
+        self.rebuild_visible_entries();
         self.parent = self
             .snapshot
             .path
@@ -329,7 +443,7 @@ impl App {
     }
 
     fn cursor_for(&self, focus: Option<OsString>) -> usize {
-        let find = |name: &OsString| self.snapshot.entries.iter().position(|e| &e.name == name);
+        let find = |name: &OsString| self.visible_entries.iter().position(|e| &e.name == name);
         if let Some(index) = focus.as_ref().and_then(find) {
             return index;
         }
@@ -340,11 +454,37 @@ impl App {
     }
 
     fn clamped_cursor(&self) -> usize {
-        if self.snapshot.entries.is_empty() {
+        if self.visible_entries.is_empty() {
             0
         } else {
-            self.cursor.min(self.snapshot.entries.len() - 1)
+            self.cursor.min(self.visible_entries.len() - 1)
         }
+    }
+
+    fn apply_filter(&mut self) {
+        let keep = self
+            .visible_entries
+            .get(self.cursor)
+            .map(|e| e.name.clone());
+        self.rebuild_visible_entries();
+        self.cursor = keep
+            .and_then(|name| self.visible_entries.iter().position(|e| e.name == name))
+            .unwrap_or(0);
+        self.refresh_preview();
+    }
+
+    fn rebuild_visible_entries(&mut self) {
+        let lowered = self.filter.as_ref().map(|pattern| pattern.to_lowercase());
+        self.visible_entries = match &lowered {
+            None => self.snapshot.entries.clone(),
+            Some(pattern) => self
+                .snapshot
+                .entries
+                .iter()
+                .filter(|e| matches_filter(&e.name, pattern))
+                .cloned()
+                .collect(),
+        };
     }
 
     fn refresh_preview(&mut self) {
@@ -352,7 +492,7 @@ impl App {
             self.preview = Preview::default();
             return;
         }
-        self.preview = match self.snapshot.entries.get(self.cursor) {
+        self.preview = match self.visible_entries.get(self.cursor) {
             None => Preview::default(),
             Some(entry) => preview::build(
                 &self.snapshot.path.join(&entry.name),
@@ -361,4 +501,38 @@ impl App {
             ),
         };
     }
+
+    // ---- Prompts ----
+
+    fn start_input(&mut self, kind: InputKind) {
+        self.mode = Mode::Input(InputState {
+            kind,
+            text: String::new(),
+        });
+    }
+
+    fn cancel(&mut self) {
+        if self.filter.is_some() {
+            self.filter = None;
+            self.apply_filter();
+        } else if self.search.is_some() {
+            self.search = None;
+        }
+    }
+}
+
+pub enum Mode {
+    Normal,
+    Input(InputState),
+}
+
+pub struct InputState {
+    pub kind: InputKind,
+    pub text: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum InputKind {
+    Filter,
+    Search,
 }

@@ -6,7 +6,7 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
 use ratatui::Frame;
 
-use crate::app::App;
+use crate::app::{App, InputKind, InputState, Mode};
 use crate::dir::{EntryKind, FileEntry, LinkState};
 use crate::preview::{self, FileContent, Preview};
 
@@ -44,7 +44,11 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
     let home = std::env::home_dir();
     frame.render_widget(
-        path_line(app.cwd(), app.entries().get(app.cursor()), home.as_deref()),
+        path_line(
+            app.cwd(),
+            app.visible_entries().get(app.cursor()),
+            home.as_deref(),
+        ),
         path_row,
     );
     if let (Some(area), Some(entries)) = (parent, app.parent()) {
@@ -53,7 +57,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     render_list(
         frame,
         current,
-        app.entries(),
+        app.visible_entries(),
         Some(app.cursor()),
         CURSOR_HIGHLIGHT,
     );
@@ -61,7 +65,10 @@ pub fn draw(frame: &mut Frame, app: &App) {
     if app.is_help_open() {
         render_help(frame, panes);
     }
-    frame.render_widget(status_line(app), status_row);
+    match app.mode() {
+        Mode::Input(input) => frame.render_widget(input_line(input), status_row),
+        Mode::Normal => frame.render_widget(status_line(app), status_row),
+    }
 }
 
 // ---- Panes ----
@@ -246,8 +253,20 @@ fn render_help(frame: &mut Frame, area: Rect) {
 
 // ---- Status ----
 
+fn input_line(input: &InputState) -> Line<'static> {
+    let prompt = match input.kind {
+        InputKind::Filter => " filter: ",
+        InputKind::Search => " /",
+    };
+    Line::from(vec![
+        Span::styled(prompt, Style::new().dim()),
+        Span::raw(input.text.clone()),
+        Span::styled(" ", Style::new().add_modifier(Modifier::REVERSED)),
+    ])
+}
+
 fn status_line(app: &App) -> Line<'static> {
-    let len = app.entries().len();
+    let len = app.visible_entries().len();
     let position = if len == 0 { 0 } else { app.cursor() + 1 };
     let mut spans = vec![Span::raw(format!(" {position}/{len}"))];
     let mut fragment = app.sort().by.label().to_owned();
@@ -256,6 +275,9 @@ fn status_line(app: &App) -> Line<'static> {
     }
     if app.show_hidden() {
         fragment.push_str(" +hidden");
+    }
+    if let Some(pattern) = app.filter() {
+        fragment.push_str(&format!(" \u{b7} f:{pattern}"));
     }
     spans.push(Span::raw("  "));
     spans.push(Span::styled(fragment, Style::new().dim()));
