@@ -7,6 +7,7 @@ use crate::config::Config;
 use crate::dir::{DirSnapshot, EntryKind, FileEntry, LinkState, ListOptions};
 use crate::key::{Code, Key, Modifiers};
 use crate::preview::{self, FileContent, Preview};
+use crate::sort::Sort;
 use crate::terminal::{self, TerminalGuard};
 use crate::{open, ui};
 
@@ -68,6 +69,8 @@ pub struct App {
     preview: Preview,
     cursor: usize,
     last_cursor: HashMap<PathBuf, OsString>,
+    prev_cwd: Option<PathBuf>,
+    help: bool,
     page_rows: usize,
     status: Option<String>,
 }
@@ -89,6 +92,8 @@ impl App {
             preview: Preview::default(),
             cursor: 0,
             last_cursor: HashMap::new(),
+            prev_cwd: None,
+            help: false,
             page_rows: 20,
             status: None,
         };
@@ -126,6 +131,18 @@ impl App {
         self.cursor
     }
 
+    pub fn is_help_open(&self) -> bool {
+        self.help
+    }
+
+    pub fn sort(&self) -> &Sort {
+        &self.config.sort
+    }
+
+    pub fn show_hidden(&self) -> bool {
+        self.config.ui.show_hidden
+    }
+
     pub fn status(&self) -> Option<&str> {
         self.status.as_deref()
     }
@@ -138,8 +155,13 @@ impl App {
 
     pub fn handle_key(&mut self, key: Key) -> Control {
         self.status = None;
+        if self.help {
+            self.help = false;
+            return Control::Continue;
+        }
         let mods = key.mods;
         let plain = mods == Modifiers::default();
+        let shifted = !mods.ctrl && !mods.alt && !mods.meta;
         match key.code {
             Code::Up if plain => self.move_cursor_by(-1),
             Code::Down if plain => self.move_cursor_by(1),
@@ -147,9 +169,29 @@ impl App {
             Code::Char('d') if mods.ctrl => self.move_cursor_by(self.half_page()),
             Code::PageUp if plain => self.move_cursor_by(-self.half_page() * 2),
             Code::PageDown if plain => self.move_cursor_by(self.half_page() * 2),
+            Code::Home if plain => self.move_cursor_to(0),
+            Code::End if plain => {
+                self.move_cursor_to(self.snapshot.entries.len().saturating_sub(1))
+            }
             Code::Left if plain => self.go_parent(),
             Code::Right | Code::Enter if plain => return self.activate(),
+            Code::Char('-') if plain => self.go_back(),
+            Code::Char('~') if shifted => self.go_home(),
+            Code::Char('.') if plain => {
+                self.config.ui.show_hidden = !self.config.ui.show_hidden;
+                self.refresh();
+            }
+            Code::Char('s') if plain => {
+                self.config.sort.by = self.config.sort.by.next();
+                self.refresh();
+            }
+            Code::Char('S') if shifted => {
+                self.config.sort.reverse = !self.config.sort.reverse;
+                self.refresh();
+            }
+            Code::Char('r') if mods.ctrl => self.refresh(),
             Code::Char('o') if plain => return self.open_external(),
+            Code::Char('?') if shifted => self.help = true,
             Code::Char('q') if plain => return Control::Quit,
             Code::Char('c') if mods.ctrl => return Control::Quit,
             _ => {}
@@ -196,6 +238,18 @@ impl App {
         }
     }
 
+    fn go_home(&mut self) {
+        if let Some(home) = std::env::home_dir() {
+            self.enter_dir(home, None);
+        }
+    }
+
+    fn go_back(&mut self) {
+        if let Some(prev) = self.prev_cwd.clone() {
+            self.enter_dir(prev, None);
+        }
+    }
+
     fn open_external(&mut self) -> Control {
         match self.snapshot.entries.get(self.cursor) {
             Some(entry) => Control::OpenExternal(self.snapshot.path.join(&entry.name)),
@@ -213,6 +267,17 @@ impl App {
         }
         let max = self.snapshot.entries.len() - 1;
         let next = self.cursor.saturating_add_signed(delta).min(max);
+        if next != self.cursor {
+            self.cursor = next;
+            self.refresh_preview();
+        }
+    }
+
+    fn move_cursor_to(&mut self, index: usize) {
+        if self.snapshot.entries.is_empty() {
+            return;
+        }
+        let next = index.min(self.snapshot.entries.len() - 1);
         if next != self.cursor {
             self.cursor = next;
             self.refresh_preview();
@@ -249,6 +314,9 @@ impl App {
         if let Some(entry) = self.snapshot.entries.get(self.cursor) {
             self.last_cursor
                 .insert(self.snapshot.path.clone(), entry.name.clone());
+        }
+        if path != self.snapshot.path {
+            self.prev_cwd = Some(self.snapshot.path.clone());
         }
         self.snapshot = snapshot;
         self.parent = self

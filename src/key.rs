@@ -12,6 +12,9 @@ pub enum Code {
     Left,
     Right,
     Enter,
+    Esc,
+    Home,
+    End,
     PageUp,
     PageDown,
 }

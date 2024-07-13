@@ -18,14 +18,14 @@ pub struct DirSnapshot {
 
 impl DirSnapshot {
     pub fn read(path: &Path, options: &ListOptions) -> io::Result<DirSnapshot> {
-        let mut entries: Vec<FileEntry> = fs::read_dir(path)?
+        let mut keyed: Vec<(FileEntry, String)> = fs::read_dir(path)?
             .flatten()
-            .filter_map(|entry| file_entry(&entry, options))
+            .filter_map(|entry| entry_with_sort_key(&entry, options))
             .collect();
-        entries.sort_by(|a, b| entry_cmp(a, b, &options.sort));
+        keyed.sort_by(|(a, ak), (b, bk)| entry_cmp(a, ak, b, bk, &options.sort));
         Ok(DirSnapshot {
             path: path.to_path_buf(),
-            entries,
+            entries: keyed.into_iter().map(|(entry, _)| entry).collect(),
         })
     }
 }
@@ -69,21 +69,25 @@ pub struct ListOptions {
     pub sort: Sort,
 }
 
-fn file_entry(entry: &fs::DirEntry, options: &ListOptions) -> Option<FileEntry> {
+fn entry_with_sort_key(entry: &fs::DirEntry, options: &ListOptions) -> Option<(FileEntry, String)> {
     let name = entry.file_name();
     if !options.show_hidden && is_hidden(&name) {
         return None;
     }
     let is_symlink = entry.file_type().ok()?.is_symlink();
-    let (kind, link, size, mtime, mode) = stat_entry(&entry.path(), is_symlink);
-    Some(FileEntry {
-        name,
-        kind,
-        link,
-        size,
-        mtime,
-        mode,
-    })
+    let (kind, link, size, mtime, mode) = stat_entry(entry, is_symlink);
+    let key = name.to_string_lossy().to_lowercase();
+    Some((
+        FileEntry {
+            name,
+            kind,
+            link,
+            size,
+            mtime,
+            mode,
+        },
+        key,
+    ))
 }
 
 fn is_hidden(name: &OsStr) -> bool {
@@ -91,17 +95,17 @@ fn is_hidden(name: &OsStr) -> bool {
 }
 
 fn stat_entry(
-    path: &Path,
+    entry: &fs::DirEntry,
     is_symlink: bool,
 ) -> (EntryKind, LinkState, u64, Option<SystemTime>, u32) {
-    let meta = match fs::metadata(path) {
-        Ok(meta) => meta,
-        Err(_) if is_symlink => return (EntryKind::File, LinkState::Broken, 0, None, 0),
-        Err(_) => return (EntryKind::File, LinkState::None, 0, None, 0),
+    let (meta, link) = match is_symlink {
+        true => (fs::metadata(entry.path()), LinkState::Working),
+        false => (entry.metadata(), LinkState::None),
     };
-    let link = match is_symlink {
-        true => LinkState::Working,
-        false => LinkState::None,
+    let meta = match (meta, link) {
+        (Ok(meta), _) => meta,
+        (Err(_), LinkState::Working) => return (EntryKind::File, LinkState::Broken, 0, None, 0),
+        (Err(_), link) => return (EntryKind::File, link, 0, None, 0),
     };
     let kind = match meta.is_dir() {
         true => EntryKind::Dir,

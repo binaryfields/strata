@@ -18,6 +18,21 @@ static USER_HOST: OnceLock<String> = OnceLock::new();
 
 const SCROLL_MARGIN: usize = 3;
 
+const HELP: &[(&str, &str)] = &[
+    ("Up / Down", "move the cursor"),
+    ("Ctrl+u / Ctrl+d", "half a page up / down"),
+    ("Home / End", "top / bottom"),
+    ("Left", "parent directory"),
+    ("Right  Enter", "enter directory / open file"),
+    ("~ / -", "home / previous directory"),
+    (".", "toggle hidden files"),
+    ("s / S", "cycle sort key / reverse"),
+    ("Ctrl+r", "refresh"),
+    ("o", "open with the system opener"),
+    ("?", "this help (any key closes)"),
+    ("q  Ctrl+c", "quit"),
+];
+
 pub fn draw(frame: &mut Frame, app: &App) {
     let [path_row, panes, status_row] = Layout::vertical([
         Constraint::Length(1),
@@ -43,6 +58,9 @@ pub fn draw(frame: &mut Frame, app: &App) {
         CURSOR_HIGHLIGHT,
     );
     render_preview(frame, preview, app.preview());
+    if app.is_help_open() {
+        render_help(frame, panes);
+    }
     frame.render_widget(status_line(app), status_row);
 }
 
@@ -212,12 +230,35 @@ fn user_host() -> &'static str {
     })
 }
 
+// ---- Help ----
+
+fn render_help(frame: &mut Frame, area: Rect) {
+    frame.render_widget(ratatui::widgets::Clear, area);
+    let mut lines = vec![Line::from(" keys").bold()];
+    for (keys, what) in HELP {
+        lines.push(Line::from(vec![
+            Span::raw(format!(" {keys:<14}")),
+            Span::styled((*what).to_owned(), Style::new().dim()),
+        ]));
+    }
+    frame.render_widget(Text::from(lines), area);
+}
+
 // ---- Status ----
 
 fn status_line(app: &App) -> Line<'static> {
     let len = app.entries().len();
     let position = if len == 0 { 0 } else { app.cursor() + 1 };
     let mut spans = vec![Span::raw(format!(" {position}/{len}"))];
+    let mut fragment = app.sort().by.label().to_owned();
+    if app.sort().reverse {
+        fragment.push_str(" rev");
+    }
+    if app.show_hidden() {
+        fragment.push_str(" +hidden");
+    }
+    spans.push(Span::raw("  "));
+    spans.push(Span::styled(fragment, Style::new().dim()));
     if let Some(err) = app.status() {
         spans.push(Span::raw("  "));
         spans.push(Span::styled(err.to_owned(), Style::new().fg(Color::Red)));
