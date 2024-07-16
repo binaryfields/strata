@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -6,9 +7,9 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
 use ratatui::Frame;
 
-use crate::app::{App, InputKind, InputState, Mode};
+use crate::app::{App, ClipboardSummary, InputKind, InputState, Mode};
 use crate::dir::{EntryKind, FileEntry, LinkState};
-use crate::preview::{self, FileContent, Preview};
+use crate::preview::{self, FileContent};
 
 const PARENT_HIGHLIGHT: Modifier = Modifier::REVERSED.union(Modifier::DIM);
 const CURSOR_HIGHLIGHT: Modifier = Modifier::REVERSED;
@@ -17,6 +18,7 @@ const THREE_PANE_MIN_WIDTH: u16 = 80;
 static USER_HOST: OnceLock<String> = OnceLock::new();
 
 const SCROLL_MARGIN: usize = 3;
+const GUTTER_WIDTH: usize = 2;
 
 const HELP: &[(&str, &str)] = &[
     ("Up / Down", "move the cursor"),
@@ -51,17 +53,31 @@ pub fn draw(frame: &mut Frame, app: &App) {
         ),
         path_row,
     );
-    if let (Some(area), Some(entries)) = (parent, app.parent()) {
-        render_list(frame, area, entries, app.parent_cursor(), PARENT_HIGHLIGHT);
+    if let (Some(area), Some(entries), Some(dir)) = (parent, app.parent(), app.cwd().parent()) {
+        render_list(
+            frame,
+            area,
+            FileList {
+                entries,
+                dir,
+                cursor: app.parent_cursor(),
+                highlight: PARENT_HIGHLIGHT,
+                app,
+            },
+        );
     }
     render_list(
         frame,
         current,
-        app.visible_entries(),
-        Some(app.cursor()),
-        CURSOR_HIGHLIGHT,
+        FileList {
+            entries: app.visible_entries(),
+            dir: app.cwd(),
+            cursor: Some(app.cursor()),
+            highlight: CURSOR_HIGHLIGHT,
+            app,
+        },
     );
-    render_preview(frame, preview, app.preview());
+    render_preview(frame, preview, app);
     if app.is_help_open() {
         render_help(frame, panes);
     }
@@ -69,6 +85,14 @@ pub fn draw(frame: &mut Frame, app: &App) {
         Mode::Input(input) => frame.render_widget(input_line(input), status_row),
         Mode::Normal => frame.render_widget(status_line(app), status_row),
     }
+}
+
+struct FileList<'a> {
+    entries: &'a [FileEntry],
+    dir: &'a Path,
+    cursor: Option<usize>,
+    highlight: Modifier,
+    app: &'a App,
 }
 
 // ---- Panes ----
@@ -85,7 +109,8 @@ fn pane_areas(area: Rect, ratio: [u32; 3]) -> (Option<Rect>, Rect, Rect) {
     (three.then(|| panes[0]), panes[n - 2], panes[n - 1])
 }
 
-fn render_preview(frame: &mut Frame, area: Rect, preview: &Preview) {
+fn render_preview(frame: &mut Frame, area: Rect, app: &App) {
+    let preview = app.preview();
     let mut body_area = area;
     if let Some(target) = &preview.link {
         let label = truncate_to_width(&format!(" -> {}", target.display()), area.width as usize);
@@ -101,9 +126,17 @@ fn render_preview(frame: &mut Frame, area: Rect, preview: &Preview) {
     }
     match &preview.body {
         preview::Body::None => {}
-        preview::Body::Dir(snapshot) => {
-            render_list(frame, body_area, &snapshot.entries, None, CURSOR_HIGHLIGHT)
-        }
+        preview::Body::Dir(snapshot) => render_list(
+            frame,
+            body_area,
+            FileList {
+                entries: &snapshot.entries,
+                dir: &preview.path,
+                cursor: None,
+                highlight: CURSOR_HIGHLIGHT,
+                app,
+            },
+        ),
         preview::Body::File(content) => render_file(frame, body_area, content),
         preview::Body::Error(msg) => {
             frame.render_widget(
@@ -134,28 +167,26 @@ fn render_file(frame: &mut Frame, area: Rect, content: &FileContent) {
     }
 }
 
-fn render_list(
-    frame: &mut Frame,
-    area: Rect,
-    entries: &[FileEntry],
-    cursor: Option<usize>,
-    highlight: Modifier,
-) {
-    if entries.is_empty() {
+fn render_list(frame: &mut Frame, area: Rect, view: FileList) {
+    if view.entries.is_empty() {
         frame.render_widget(Line::from(" empty").dim(), area);
         return;
     }
     let rows = area.height as usize;
-    let offset = cursor.map_or(0, |c| scroll_offset(c, entries.len(), rows));
-    let lines: Vec<Line> = entries
+    let offset = view
+        .cursor
+        .map_or(0, |c| scroll_offset(c, view.entries.len(), rows));
+    let lines: Vec<Line> = view
+        .entries
         .iter()
         .enumerate()
         .skip(offset)
         .take(rows)
         .map(|(i, entry)| {
-            let line = entry_line(entry, area.width as usize);
-            if Some(i) == cursor {
-                line.style(entry_style(entry).add_modifier(highlight))
+            let gutter = gutter_color(view.app, view.dir, &entry.name);
+            let line = entry_line(entry, area.width as usize, gutter);
+            if Some(i) == view.cursor {
+                line.style(entry_style(entry).add_modifier(view.highlight))
             } else {
                 line
             }
@@ -173,11 +204,28 @@ fn scroll_offset(cursor: usize, len: usize, rows: usize) -> usize {
         .min(len.saturating_sub(rows))
 }
 
-fn entry_line(entry: &FileEntry, width: usize) -> Line<'static> {
+fn gutter_color(app: &App, dir: &Path, name: &OsStr) -> Option<Color> {
+    if app.is_cut(dir, name) {
+        Some(Color::LightRed)
+    } else if app.is_copied(dir, name) {
+        Some(Color::LightMagenta)
+    } else if app.is_selected(dir, name) {
+        Some(Color::Yellow)
+    } else {
+        None
+    }
+}
+
+fn entry_line(entry: &FileEntry, width: usize, gutter: Option<Color>) -> Line<'static> {
     let name = entry.name.to_string_lossy();
-    let name = truncate_to_width(&name, width.saturating_sub(1));
-    let pad = width.saturating_sub(1 + display_width(&name));
+    let name = truncate_to_width(&name, width.saturating_sub(GUTTER_WIDTH));
+    let pad = width.saturating_sub(GUTTER_WIDTH + display_width(&name));
+    let gutter = match gutter {
+        Some(color) => Span::styled(" ", Style::reset().bg(color)),
+        None => Span::styled(" ", Style::reset()),
+    };
     Line::from(vec![
+        gutter,
         Span::raw(" "),
         Span::styled(name, entry_style(entry)),
         Span::raw(" ".repeat(pad)),
@@ -278,6 +326,14 @@ fn status_line(app: &App) -> Line<'static> {
     }
     if let Some(pattern) = app.filter() {
         fragment.push_str(&format!(" \u{b7} f:{pattern}"));
+    }
+    let selected = app.selection_count();
+    if selected > 0 {
+        fragment.push_str(&format!(" \u{b7} {selected} selected"));
+    }
+    if let Some(ClipboardSummary { count, cut }) = app.clipboard() {
+        let verb = if cut { "cut" } else { "copied" };
+        fragment.push_str(&format!(" \u{b7} {count} {verb}"));
     }
     spans.push(Span::raw("  "));
     spans.push(Span::styled(fragment, Style::new().dim()));

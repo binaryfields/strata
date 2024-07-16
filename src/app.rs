@@ -1,5 +1,5 @@
-use std::collections::HashMap;
-use std::ffi::OsString;
+use std::collections::{BTreeSet, HashMap};
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -75,13 +75,15 @@ pub struct App {
     cursor: usize,
     last_cursor: HashMap<PathBuf, OsString>,
     prev_cwd: Option<PathBuf>,
+    selection: BTreeSet<PathBuf>,
+    clipboard: Option<Clipboard>,
     help: bool,
     page_rows: usize,
     status: Option<String>,
 }
 
 impl App {
-    pub fn new(cwd: PathBuf, config: Config) -> io::Result<App> {
+    fn new(cwd: PathBuf, config: Config) -> io::Result<App> {
         let options = ListOptions {
             show_hidden: config.ui.show_hidden,
             sort: config.sort.clone(),
@@ -102,6 +104,8 @@ impl App {
             cursor: 0,
             last_cursor: HashMap::new(),
             prev_cwd: None,
+            selection: BTreeSet::new(),
+            clipboard: None,
             help: false,
             page_rows: 20,
             status: None,
@@ -160,17 +164,44 @@ impl App {
         self.config.ui.show_hidden
     }
 
+    pub fn is_selected(&self, dir: &Path, name: &OsStr) -> bool {
+        self.selection.contains(&dir.join(name))
+    }
+
+    pub fn is_cut(&self, dir: &Path, name: &OsStr) -> bool {
+        self.clipboard
+            .as_ref()
+            .is_some_and(|clipboard| clipboard.cut && clipboard.contains(&dir.join(name)))
+    }
+
+    pub fn is_copied(&self, dir: &Path, name: &OsStr) -> bool {
+        self.clipboard
+            .as_ref()
+            .is_some_and(|clipboard| !clipboard.cut && clipboard.contains(&dir.join(name)))
+    }
+
+    pub fn selection_count(&self) -> usize {
+        self.selection.len()
+    }
+
+    pub fn clipboard(&self) -> Option<ClipboardSummary> {
+        self.clipboard.as_ref().map(|clipboard| ClipboardSummary {
+            count: clipboard.paths.len(),
+            cut: clipboard.cut,
+        })
+    }
+
     pub fn status(&self) -> Option<&str> {
         self.status.as_deref()
     }
 
-    pub fn set_status(&mut self, msg: String) {
+    fn set_status(&mut self, msg: String) {
         self.status = Some(msg);
     }
 
     // ---- Input ----
 
-    pub fn handle_key(&mut self, key: Key) -> Control {
+    fn handle_key(&mut self, key: Key) -> Control {
         self.status = None;
         if self.help {
             self.help = false;
@@ -212,6 +243,12 @@ impl App {
                 self.refresh();
             }
             Code::Char('r') if mods.ctrl => self.refresh(),
+            Code::Char(' ') if plain => self.toggle_selection(),
+            Code::Char('a') if mods.ctrl => self.select_all(),
+            Code::Char('i') if plain => self.invert_selection(),
+            Code::Char('u') if plain => self.clear_selection(),
+            Code::Char('c') if plain => self.copy(),
+            Code::Char('x') if plain => self.cut(),
             Code::Char('o') if plain => return self.open_external(),
             Code::Char('?') if shifted => self.help = true,
             Code::Char('q') if plain => return Control::Quit,
@@ -297,11 +334,11 @@ impl App {
 
     // ---- Navigation ----
 
-    pub fn set_page_rows(&mut self, rows: usize) {
+    fn set_page_rows(&mut self, rows: usize) {
         self.page_rows = rows.max(1);
     }
 
-    pub fn refresh(&mut self) {
+    fn refresh(&mut self) {
         let focus = self
             .visible_entries
             .get(self.cursor)
@@ -502,6 +539,72 @@ impl App {
         };
     }
 
+    // ---- Files ----
+
+    fn toggle_selection(&mut self) {
+        let entry = match self.visible_entries.get(self.cursor) {
+            Some(entry) => entry,
+            None => return,
+        };
+        let path = self.snapshot.path.join(&entry.name);
+        if !self.selection.remove(&path) {
+            self.selection.insert(path);
+        }
+        self.move_cursor_by(1);
+    }
+
+    fn select_all(&mut self) {
+        let paths: Vec<PathBuf> = self
+            .visible_entries
+            .iter()
+            .map(|e| self.snapshot.path.join(&e.name))
+            .collect();
+        self.selection.extend(paths);
+    }
+
+    fn invert_selection(&mut self) {
+        for entry in &self.visible_entries {
+            let path = self.snapshot.path.join(&entry.name);
+            if !self.selection.remove(&path) {
+                self.selection.insert(path);
+            }
+        }
+    }
+
+    fn clear_selection(&mut self) {
+        self.selection.clear();
+    }
+
+    fn copy(&mut self) {
+        self.set_clipboard(false);
+    }
+
+    fn cut(&mut self) {
+        self.set_clipboard(true);
+    }
+
+    fn set_clipboard(&mut self, cut: bool) {
+        let paths = self.selection_paths();
+        if paths.is_empty() {
+            return;
+        }
+        self.clipboard = Some(Clipboard {
+            paths: paths.into_iter().collect(),
+            cut,
+        });
+    }
+
+    fn selection_paths(&self) -> Vec<PathBuf> {
+        let paths: Vec<PathBuf> = self.selection.iter().cloned().collect();
+        if paths.is_empty() {
+            return match self.visible_entries.get(self.cursor) {
+                Some(entry) => vec![self.snapshot.path.join(&entry.name)],
+                None => Vec::new(),
+            };
+        }
+        paths
+    }
+
     // ---- Prompts ----
 
     fn start_input(&mut self, kind: InputKind) {
@@ -517,6 +620,8 @@ impl App {
             self.apply_filter();
         } else if self.search.is_some() {
             self.search = None;
+        } else if !self.selection.is_empty() {
+            self.selection.clear();
         }
     }
 }
@@ -535,4 +640,20 @@ pub struct InputState {
 pub enum InputKind {
     Filter,
     Search,
+}
+
+pub struct Clipboard {
+    paths: BTreeSet<PathBuf>,
+    cut: bool,
+}
+
+impl Clipboard {
+    fn contains(&self, path: &Path) -> bool {
+        self.paths.contains(path)
+    }
+}
+
+pub struct ClipboardSummary {
+    pub count: usize,
+    pub cut: bool,
 }

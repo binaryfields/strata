@@ -7,6 +7,7 @@ const SNIFF_BYTES: usize = 8 * 1024;
 
 #[derive(Default)]
 pub struct Preview {
+    pub path: PathBuf,
     pub link: Option<PathBuf>,
     pub body: Body,
 }
@@ -47,7 +48,11 @@ pub fn build(path: &Path, entry: &FileEntry, options: &PreviewOptions) -> Previe
             Err(err) => Body::Error(err.to_string()),
         },
     };
-    Preview { link, body }
+    Preview {
+        path: path.to_path_buf(),
+        link,
+        body,
+    }
 }
 
 fn read_content(bytes: &[u8], file_size: u64, tab_width: usize) -> FileContent {
