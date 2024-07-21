@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::dir::{EntryKind, FileEntry};
+use super::{EntryKind, FileEntry};
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -12,6 +12,44 @@ pub struct Sort {
     pub by: SortKey,
     pub reverse: bool,
     pub dirs_first: bool,
+}
+
+impl Sort {
+    pub fn arrange(&self, entries: Vec<FileEntry>) -> Vec<FileEntry> {
+        let mut keyed: Vec<(OrderKey, FileEntry)> = entries
+            .into_iter()
+            .map(|entry| (OrderKey::new(&entry, self.by), entry))
+            .collect();
+        keyed.sort_by(|a, b| self.compare(a, b));
+        keyed.into_iter().map(|(_, entry)| entry).collect()
+    }
+
+    fn compare(
+        &self,
+        (ak, a): &(OrderKey, FileEntry),
+        (bk, b): &(OrderKey, FileEntry),
+    ) -> Ordering {
+        if self.dirs_first {
+            let rank = |e: &FileEntry| (e.kind != EntryKind::Dir) as u8;
+            let grouped = rank(a).cmp(&rank(b));
+            if grouped != Ordering::Equal {
+                return grouped;
+            }
+        }
+        let keyed = match self.by {
+            SortKey::Name => Ordering::Equal,
+            SortKey::Size => a.size.cmp(&b.size),
+            SortKey::Mtime => a.mtime.cmp(&b.mtime),
+            SortKey::Ext => ak.extension.cmp(&bk.extension),
+        };
+        let keyed = keyed
+            .then_with(|| natural_cmp(&ak.name, &bk.name))
+            .then_with(|| a.name.as_encoded_bytes().cmp(b.name.as_encoded_bytes()));
+        match self.reverse {
+            true => keyed.reverse(),
+            false => keyed,
+        }
+    }
 }
 
 impl Default for Sort {
@@ -72,27 +110,20 @@ impl TryFrom<String> for SortKey {
     }
 }
 
-pub fn entry_cmp(a: &FileEntry, ak: &str, b: &FileEntry, bk: &str, sort: &Sort) -> Ordering {
-    if sort.dirs_first {
-        let rank = |e: &FileEntry| (e.kind != EntryKind::Dir) as u8;
-        let grouped = rank(a).cmp(&rank(b));
-        if grouped != Ordering::Equal {
-            return grouped;
+struct OrderKey {
+    name: String,
+    extension: String,
+}
+
+impl OrderKey {
+    fn new(entry: &FileEntry, by: SortKey) -> OrderKey {
+        OrderKey {
+            name: entry.name.to_string_lossy().to_lowercase(),
+            extension: match by {
+                SortKey::Ext => extension(&entry.name),
+                _ => String::new(),
+            },
         }
-    }
-    let keyed = match sort.by {
-        SortKey::Name => Ordering::Equal,
-        SortKey::Size => a.size.cmp(&b.size),
-        SortKey::Mtime => a.mtime.cmp(&b.mtime),
-        SortKey::Ext => extension(&a.name).cmp(&extension(&b.name)),
-    };
-    let keyed = keyed.then_with(|| {
-        natural_cmp(ak, bk).then_with(|| a.name.as_encoded_bytes().cmp(b.name.as_encoded_bytes()))
-    });
-    if sort.reverse {
-        keyed.reverse()
-    } else {
-        keyed
     }
 }
 

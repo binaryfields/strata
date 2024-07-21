@@ -4,11 +4,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::config::Config;
-use crate::dir::{DirSnapshot, EntryKind, FileEntry, LinkState, ListOptions};
+use crate::files::{
+    self, is_binary, DirSnapshot, EntryKind, FileEntry, LinkState, ListOptions, Preview, Sort,
+};
 use crate::key::{Code, Key, Modifiers};
 use crate::pattern::{matches_filter, matches_search};
-use crate::preview::{self, FileContent, Preview};
-use crate::sort::Sort;
 use crate::terminal::{self, TerminalGuard};
 use crate::{open, ui};
 
@@ -438,17 +438,13 @@ impl App {
             .snapshot
             .path
             .join(&self.visible_entries[self.cursor].name);
-        match &self.preview.body {
-            preview::Body::File(FileContent::Binary { .. }) => {
-                self.status = Some("binary - o opens it".into());
-                Control::Continue
-            }
-            preview::Body::Error(err) => {
-                self.status = Some(err.clone());
-                Control::Continue
-            }
-            _ => Control::OpenEditor(path),
-        }
+        let status = match is_binary(&path) {
+            Ok(false) => return Control::OpenEditor(path),
+            Ok(true) => "binary - o opens it".to_owned(),
+            Err(err) => err.to_string(),
+        };
+        self.status = Some(status);
+        Control::Continue
     }
 
     fn enter_dir(&mut self, path: PathBuf, focus: Option<OsString>) {
@@ -531,7 +527,7 @@ impl App {
         }
         self.preview = match self.visible_entries.get(self.cursor) {
             None => Preview::default(),
-            Some(entry) => preview::build(
+            Some(entry) => files::build(
                 &self.snapshot.path.join(&entry.name),
                 entry,
                 &self.config.preview_options(),

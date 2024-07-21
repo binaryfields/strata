@@ -4,12 +4,10 @@ use std::process::ExitCode;
 
 mod app;
 mod config;
-mod dir;
+mod files;
 mod key;
 mod open;
 mod pattern;
-mod preview;
-mod sort;
 mod terminal;
 mod ui;
 

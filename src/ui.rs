@@ -8,8 +8,7 @@ use ratatui::text::{Line, Span, Text};
 use ratatui::Frame;
 
 use crate::app::{App, ClipboardSummary, InputKind, InputState, Mode};
-use crate::dir::{EntryKind, FileEntry, LinkState};
-use crate::preview::{self, FileContent};
+use crate::files::{Body, EntryKind, FileContent, FileEntry, LinkState};
 
 const PARENT_HIGHLIGHT: Modifier = Modifier::REVERSED.union(Modifier::DIM);
 const CURSOR_HIGHLIGHT: Modifier = Modifier::REVERSED;
@@ -125,8 +124,8 @@ fn render_preview(frame: &mut Frame, area: Rect, app: &App) {
         };
     }
     match &preview.body {
-        preview::Body::None => {}
-        preview::Body::Dir(snapshot) => render_list(
+        Body::None => {}
+        Body::Dir(snapshot) => render_list(
             frame,
             body_area,
             FileList {
@@ -137,8 +136,8 @@ fn render_preview(frame: &mut Frame, area: Rect, app: &App) {
                 app,
             },
         ),
-        preview::Body::File(content) => render_file(frame, body_area, content),
-        preview::Body::Error(msg) => {
+        Body::File(content) => render_file(frame, body_area, content),
+        Body::Error(msg) => {
             frame.render_widget(
                 Line::from(format!(" {msg}")).style(Style::new().fg(Color::Red)),
                 body_area,

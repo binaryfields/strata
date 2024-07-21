@@ -3,9 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::dir::ListOptions;
-use crate::preview::PreviewOptions;
-use crate::sort::Sort;
+use crate::files::{ListOptions, PreviewOptions, Sort};
 
 pub const TEMPLATE: &[u8] = include_bytes!("../assets/config-template.toml");
 
