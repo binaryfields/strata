@@ -1,16 +1,13 @@
-use std::collections::{BTreeSet, HashMap};
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::config::Config;
-use crate::files::{
-    self, is_binary, DirSnapshot, EntryKind, FileEntry, LinkState, ListOptions, Preview, Sort,
-};
+use crate::files::{is_binary, EntryKind, FileEntry, LinkState, ListOptions, Preview, Sort};
 use crate::key::{Code, Key, Modifiers};
-use crate::pattern::{matches_filter, matches_search};
+use crate::session::{Clipboard, Listing, SearchOutcome, Selection, Tab};
 use crate::terminal::{self, TerminalGuard};
-use crate::{open, ui};
+use crate::{files, open, ui};
 
 pub fn run(cwd: PathBuf, config: Config, notice: Option<String>) -> io::Result<()> {
     let _guard = TerminalGuard::new()?;
@@ -65,20 +62,12 @@ pub enum Control {
 
 pub struct App {
     config: Config,
-    snapshot: DirSnapshot,
-    visible_entries: Vec<FileEntry>,
+    tab: Tab,
     mode: Mode,
-    filter: Option<String>,
-    search: Option<String>,
-    parent: Option<DirSnapshot>,
     preview: Preview,
-    cursor: usize,
-    last_cursor: HashMap<PathBuf, OsString>,
-    prev_cwd: Option<PathBuf>,
-    selection: BTreeSet<PathBuf>,
+    selection: Selection,
     clipboard: Option<Clipboard>,
     help: bool,
-    page_rows: usize,
     status: Option<String>,
 }
 
@@ -88,26 +77,15 @@ impl App {
             show_hidden: config.ui.show_hidden,
             sort: config.sort.clone(),
         };
-        let snapshot = DirSnapshot::read(&cwd, &options)?;
-        let parent = cwd
-            .parent()
-            .and_then(|p| DirSnapshot::read(p, &options).ok());
+        let tab = Tab::new(cwd, options)?;
         let mut app = App {
             config,
-            visible_entries: snapshot.entries.clone(),
-            snapshot,
+            tab,
             mode: Mode::Normal,
-            filter: None,
-            search: None,
-            parent,
             preview: Preview::default(),
-            cursor: 0,
-            last_cursor: HashMap::new(),
-            prev_cwd: None,
-            selection: BTreeSet::new(),
+            selection: Selection::default(),
             clipboard: None,
             help: false,
-            page_rows: 20,
             status: None,
         };
         app.refresh_preview();
@@ -118,30 +96,32 @@ impl App {
         &self.config
     }
 
-    pub fn visible_entries(&self) -> &[FileEntry] {
-        &self.visible_entries
+    pub fn entries(&self) -> &[FileEntry] {
+        self.tab.listing().entries()
+    }
+
+    pub fn listing(&self) -> &Listing {
+        self.tab.listing()
+    }
+
+    pub fn current(&self) -> Option<&FileEntry> {
+        self.tab.listing().cursor_entry()
     }
 
     pub fn cwd(&self) -> &Path {
-        &self.snapshot.path
+        self.tab.cwd()
     }
 
     pub fn parent(&self) -> Option<&[FileEntry]> {
-        self.parent.as_ref().map(|parent| parent.entries.as_slice())
+        self.tab.parent()
     }
 
     pub fn parent_cursor(&self) -> Option<usize> {
-        let parent = &self.parent.as_ref()?.entries;
-        let name = self.snapshot.path.file_name()?;
-        parent.iter().position(|e| e.name == name)
+        self.tab.parent_cursor()
     }
 
     pub fn preview(&self) -> &Preview {
         &self.preview
-    }
-
-    pub fn cursor(&self) -> usize {
-        self.cursor
     }
 
     pub fn is_help_open(&self) -> bool {
@@ -152,10 +132,6 @@ impl App {
         &self.mode
     }
 
-    pub fn filter(&self) -> Option<&str> {
-        self.filter.as_deref()
-    }
-
     pub fn sort(&self) -> &Sort {
         &self.config.sort
     }
@@ -164,31 +140,12 @@ impl App {
         self.config.ui.show_hidden
     }
 
-    pub fn is_selected(&self, dir: &Path, name: &OsStr) -> bool {
-        self.selection.contains(&dir.join(name))
+    pub fn selection(&self) -> &Selection {
+        &self.selection
     }
 
-    pub fn is_cut(&self, dir: &Path, name: &OsStr) -> bool {
-        self.clipboard
-            .as_ref()
-            .is_some_and(|clipboard| clipboard.cut && clipboard.contains(&dir.join(name)))
-    }
-
-    pub fn is_copied(&self, dir: &Path, name: &OsStr) -> bool {
-        self.clipboard
-            .as_ref()
-            .is_some_and(|clipboard| !clipboard.cut && clipboard.contains(&dir.join(name)))
-    }
-
-    pub fn selection_count(&self) -> usize {
-        self.selection.len()
-    }
-
-    pub fn clipboard(&self) -> Option<ClipboardSummary> {
-        self.clipboard.as_ref().map(|clipboard| ClipboardSummary {
-            count: clipboard.paths.len(),
-            cut: clipboard.cut,
-        })
+    pub fn clipboard(&self) -> Option<&Clipboard> {
+        self.clipboard.as_ref()
     }
 
     pub fn status(&self) -> Option<&str> {
@@ -210,18 +167,55 @@ impl App {
         if matches!(self.mode, Mode::Input(_)) {
             return self.handle_input_key(key);
         }
+        self.handle_action_key(key)
+    }
+
+    fn handle_input_key(&mut self, key: Key) -> Control {
+        let input = match &mut self.mode {
+            Mode::Input(input) => input,
+            _ => return Control::Continue,
+        };
+        let kind = input.kind;
+        match key.code {
+            Code::Esc => {
+                self.mode = Mode::Normal;
+                self.cancel_input(kind);
+            }
+            Code::Enter => {
+                let text = input.text.clone();
+                self.mode = Mode::Normal;
+                if text.is_empty() {
+                    self.cancel_input(kind);
+                }
+            }
+            Code::Up => self.move_by(-1),
+            Code::Down => self.move_by(1),
+            Code::Backspace => {
+                input.text.pop();
+                self.input_changed(kind);
+            }
+            Code::Char(c) if !key.mods.ctrl && !key.mods.alt && !key.mods.meta => {
+                input.text.push(c);
+                self.input_changed(kind);
+            }
+            _ => {}
+        }
+        Control::Continue
+    }
+
+    fn handle_action_key(&mut self, key: Key) -> Control {
         let mods = key.mods;
         let plain = mods == Modifiers::default();
         let shifted = !mods.ctrl && !mods.alt && !mods.meta;
         match key.code {
-            Code::Up if plain => self.move_cursor_by(-1),
-            Code::Down if plain => self.move_cursor_by(1),
-            Code::Char('u') if mods.ctrl => self.move_cursor_by(-self.half_page()),
-            Code::Char('d') if mods.ctrl => self.move_cursor_by(self.half_page()),
-            Code::PageUp if plain => self.move_cursor_by(-self.half_page() * 2),
-            Code::PageDown if plain => self.move_cursor_by(self.half_page() * 2),
-            Code::Home if plain => self.move_cursor_to(0),
-            Code::End if plain => self.move_cursor_to(self.visible_entries.len().saturating_sub(1)),
+            Code::Up if plain => self.move_by(-1),
+            Code::Down if plain => self.move_by(1),
+            Code::Char('u') if mods.ctrl => self.move_by(-self.tab.listing().half_page()),
+            Code::Char('d') if mods.ctrl => self.move_by(self.tab.listing().half_page()),
+            Code::PageUp if plain => self.move_by(-self.tab.listing().half_page() * 2),
+            Code::PageDown if plain => self.move_by(self.tab.listing().half_page() * 2),
+            Code::Home if plain => self.move_to(0),
+            Code::End if plain => self.move_bottom(),
             Code::Left if plain => self.go_parent(),
             Code::Right | Code::Enter if plain => return self.activate(),
             Code::Char('-') if plain => self.go_back(),
@@ -246,9 +240,9 @@ impl App {
             Code::Char(' ') if plain => self.toggle_selection(),
             Code::Char('a') if mods.ctrl => self.select_all(),
             Code::Char('i') if plain => self.invert_selection(),
-            Code::Char('u') if plain => self.clear_selection(),
-            Code::Char('c') if plain => self.copy(),
-            Code::Char('x') if plain => self.cut(),
+            Code::Char('u') if plain => self.selection.clear(),
+            Code::Char('c') if plain => self.set_clipboard(false),
+            Code::Char('x') if plain => self.set_clipboard(true),
             Code::Char('o') if plain => return self.open_external(),
             Code::Char('?') if shifted => self.help = true,
             Code::Char('q') if plain => return Control::Quit,
@@ -259,111 +253,60 @@ impl App {
         Control::Continue
     }
 
-    fn handle_input_key(&mut self, key: Key) -> Control {
-        let input = match &mut self.mode {
-            Mode::Input(input) => input,
-            _ => return Control::Continue,
-        };
-        let kind = input.kind;
-        match key.code {
-            Code::Esc => {
-                self.mode = Mode::Normal;
-                match kind {
-                    InputKind::Filter => {
-                        self.filter = None;
-                        self.apply_filter();
-                    }
-                    InputKind::Search => self.search = None,
-                }
-            }
-            Code::Enter => {
-                let text = input.text.clone();
-                self.mode = Mode::Normal;
-                if text.is_empty() {
-                    match kind {
-                        InputKind::Filter => {
-                            self.filter = None;
-                            self.apply_filter();
-                        }
-                        InputKind::Search => self.search = None,
-                    }
-                }
-            }
-            Code::Up => self.move_cursor_by(-1),
-            Code::Down => self.move_cursor_by(1),
-            Code::Backspace => {
-                input.text.pop();
-                self.handle_input_changed(kind);
-            }
-            Code::Char(c) if !key.mods.ctrl && !key.mods.alt && !key.mods.meta => {
-                input.text.push(c);
-                self.handle_input_changed(kind);
-            }
-            _ => {}
-        }
-        Control::Continue
-    }
-
-    fn handle_input_changed(&mut self, kind: InputKind) {
-        let input = match &self.mode {
-            Mode::Input(input) => input,
+    fn input_changed(&mut self, kind: InputKind) {
+        let text = match &self.mode {
+            Mode::Input(input) => input.text.clone(),
             _ => return,
         };
-        let text = input.text.clone();
         match kind {
-            InputKind::Filter => {
-                self.filter = (!text.is_empty()).then_some(text);
-                self.apply_filter();
-            }
-            InputKind::Search => {
-                if text.is_empty() {
-                    self.search = None;
-                } else {
-                    self.search = Some(text.clone());
-                    if let Some(index) = self
-                        .visible_entries
-                        .iter()
-                        .position(|e| matches_search(&e.name, &text))
-                    {
-                        self.move_cursor_to(index);
-                    }
-                }
-            }
+            InputKind::Filter => self.set_filter(&text),
+            InputKind::Search => self.set_search(&text),
         }
     }
 
     // ---- Navigation ----
 
     fn set_page_rows(&mut self, rows: usize) {
-        self.page_rows = rows.max(1);
+        self.tab.listing_mut().set_page_rows(rows);
     }
 
     fn refresh(&mut self) {
-        let focus = self
-            .visible_entries
-            .get(self.cursor)
-            .map(|e| e.name.clone());
-        self.enter_dir(self.snapshot.path.clone(), focus);
+        let options = self.config.list_options();
+        match self.tab.set_options(options) {
+            Ok(()) => self.refresh_preview(),
+            Err(message) => self.status = Some(message),
+        }
+    }
+
+    fn move_to(&mut self, index: usize) {
+        self.tab.listing_mut().move_to(index);
+        self.refresh_preview();
+    }
+
+    fn move_bottom(&mut self) {
+        self.tab.listing_mut().move_to(usize::MAX);
+        self.refresh_preview();
     }
 
     fn go_parent(&mut self) {
-        let parent = match self.snapshot.path.parent() {
-            Some(parent) => parent,
+        let parent = match self.tab.cwd().parent() {
+            Some(parent) => parent.to_path_buf(),
             None => return,
         };
-        let child = self.snapshot.path.file_name().map(OsString::from);
-        self.enter_dir(parent.to_path_buf(), child);
+        let child = self.tab.cwd().file_name().map(OsString::from);
+        self.enter_dir(parent, child);
     }
 
     fn activate(&mut self) -> Control {
-        let entry = match self.visible_entries.get(self.cursor) {
-            Some(entry) if entry.link != LinkState::Broken => entry,
+        let kind = match self.current() {
+            Some(entry) if entry.link != LinkState::Broken => entry.kind,
             _ => return Control::Continue,
         };
-        match entry.kind {
+        match kind {
             EntryKind::Dir => {
-                let target = self.snapshot.path.join(&entry.name);
-                self.enter_dir(target, None);
+                if let Some(target) = self.tab.cursor_path() {
+                    self.enter_dir(target, None);
+                }
                 Control::Continue
             }
             EntryKind::File => self.open_file(),
@@ -377,67 +320,37 @@ impl App {
     }
 
     fn go_back(&mut self) {
-        if let Some(prev) = self.prev_cwd.clone() {
-            self.enter_dir(prev, None);
+        match self.tab.back() {
+            Ok(()) => self.refresh_preview(),
+            Err(message) => self.status = Some(message),
         }
     }
 
     fn repeat_search(&mut self, step: isize) {
-        let pattern = match self.search.clone() {
-            Some(pattern) => pattern,
-            None => return,
-        };
-        let len = self.visible_entries.len();
-        let mut index = self.cursor;
-        for _ in 0..len {
-            index = (index as isize + step).rem_euclid(len as isize) as usize;
-            if matches_search(&self.visible_entries[index].name, &pattern) {
-                self.move_cursor_to(index);
-                return;
-            }
+        match self.tab.listing_mut().repeat_search(step) {
+            SearchOutcome::Moved => self.refresh_preview(),
+            SearchOutcome::NoMatch(pattern) => self.status = Some(format!("no match: {pattern}")),
+            SearchOutcome::NoPattern => {}
         }
-        self.status = Some(format!("no match: {pattern}"));
     }
 
     fn open_external(&mut self) -> Control {
-        match self.visible_entries.get(self.cursor) {
-            Some(entry) => Control::OpenExternal(self.snapshot.path.join(&entry.name)),
+        match self.tab.cursor_path() {
+            Some(path) => Control::OpenExternal(path),
             None => Control::Continue,
         }
     }
 
-    fn half_page(&self) -> isize {
-        (self.page_rows / 2).max(1) as isize
-    }
-
-    fn move_cursor_by(&mut self, delta: isize) {
-        if self.visible_entries.is_empty() {
-            return;
-        }
-        let max = self.visible_entries.len() - 1;
-        let next = self.cursor.saturating_add_signed(delta).min(max);
-        if next != self.cursor {
-            self.cursor = next;
-            self.refresh_preview();
-        }
-    }
-
-    fn move_cursor_to(&mut self, index: usize) {
-        if self.visible_entries.is_empty() {
-            return;
-        }
-        let next = index.min(self.visible_entries.len() - 1);
-        if next != self.cursor {
-            self.cursor = next;
-            self.refresh_preview();
-        }
+    fn move_by(&mut self, delta: isize) {
+        self.tab.listing_mut().move_by(delta);
+        self.refresh_preview();
     }
 
     fn open_file(&mut self) -> Control {
-        let path = self
-            .snapshot
-            .path
-            .join(&self.visible_entries[self.cursor].name);
+        let path = match self.tab.cursor_path() {
+            Some(path) => path,
+            None => return Control::Continue,
+        };
         let status = match is_binary(&path) {
             Ok(false) => return Control::OpenEditor(path),
             Ok(true) => "binary - o opens it".to_owned(),
@@ -448,157 +361,71 @@ impl App {
     }
 
     fn enter_dir(&mut self, path: PathBuf, focus: Option<OsString>) {
-        let options = self.config.list_options();
-        let snapshot = match DirSnapshot::read(&path, &options) {
-            Ok(snapshot) => snapshot,
-            Err(err) => {
-                self.status = Some(format!("cannot open {}: {err}", path.display()));
-                return;
-            }
-        };
-        if let Some(entry) = self.visible_entries.get(self.cursor) {
-            self.last_cursor
-                .insert(self.snapshot.path.clone(), entry.name.clone());
+        match self.tab.enter(path, focus) {
+            Ok(()) => self.refresh_preview(),
+            Err(message) => self.status = Some(message),
         }
-        if path != self.snapshot.path {
-            self.prev_cwd = Some(self.snapshot.path.clone());
-            self.filter = None;
-        }
-        self.snapshot = snapshot;
-        self.rebuild_visible_entries();
-        self.parent = self
-            .snapshot
-            .path
-            .parent()
-            .and_then(|p| DirSnapshot::read(p, &options).ok());
-        self.cursor = self.cursor_for(focus);
+    }
+
+    fn set_filter(&mut self, pattern: &str) {
+        self.tab.listing_mut().set_filter(pattern);
         self.refresh_preview();
     }
 
-    fn cursor_for(&self, focus: Option<OsString>) -> usize {
-        let find = |name: &OsString| self.visible_entries.iter().position(|e| &e.name == name);
-        if let Some(index) = focus.as_ref().and_then(find) {
-            return index;
-        }
-        match self.last_cursor.get(&self.snapshot.path) {
-            Some(name) => find(name).unwrap_or_else(|| self.clamped_cursor()),
-            None => 0,
-        }
-    }
-
-    fn clamped_cursor(&self) -> usize {
-        if self.visible_entries.is_empty() {
-            0
-        } else {
-            self.cursor.min(self.visible_entries.len() - 1)
-        }
-    }
-
-    fn apply_filter(&mut self) {
-        let keep = self
-            .visible_entries
-            .get(self.cursor)
-            .map(|e| e.name.clone());
-        self.rebuild_visible_entries();
-        self.cursor = keep
-            .and_then(|name| self.visible_entries.iter().position(|e| e.name == name))
-            .unwrap_or(0);
+    fn set_search(&mut self, pattern: &str) {
+        self.tab.listing_mut().set_search(pattern);
         self.refresh_preview();
-    }
-
-    fn rebuild_visible_entries(&mut self) {
-        let lowered = self.filter.as_ref().map(|pattern| pattern.to_lowercase());
-        self.visible_entries = match &lowered {
-            None => self.snapshot.entries.clone(),
-            Some(pattern) => self
-                .snapshot
-                .entries
-                .iter()
-                .filter(|e| matches_filter(&e.name, pattern))
-                .cloned()
-                .collect(),
-        };
     }
 
     fn refresh_preview(&mut self) {
-        if !self.config.preview.enabled {
-            self.preview = Preview::default();
-            return;
-        }
-        self.preview = match self.visible_entries.get(self.cursor) {
-            None => Preview::default(),
-            Some(entry) => files::build(
-                &self.snapshot.path.join(&entry.name),
-                entry,
-                &self.config.preview_options(),
-            ),
+        let (entry, path) = match (self.tab.listing().cursor_entry(), self.tab.cursor_path()) {
+            (Some(entry), Some(path)) if self.config.preview.enabled => (entry.clone(), path),
+            _ => {
+                self.preview = Preview::default();
+                return;
+            }
         };
+        self.preview = files::build(&path, &entry, &self.config.preview_options());
     }
 
     // ---- Files ----
 
     fn toggle_selection(&mut self) {
-        let entry = match self.visible_entries.get(self.cursor) {
-            Some(entry) => entry,
+        let name = match self.current() {
+            Some(entry) => entry.name.clone(),
             None => return,
         };
-        let path = self.snapshot.path.join(&entry.name);
-        if !self.selection.remove(&path) {
-            self.selection.insert(path);
-        }
-        self.move_cursor_by(1);
+        let cwd = self.tab.cwd().to_path_buf();
+        self.selection.toggle(&cwd, [&name]);
+        self.move_by(1);
     }
 
     fn select_all(&mut self) {
-        let paths: Vec<PathBuf> = self
-            .visible_entries
-            .iter()
-            .map(|e| self.snapshot.path.join(&e.name))
-            .collect();
-        self.selection.extend(paths);
+        let names = self.tab.listing().visible_names();
+        let cwd = self.tab.cwd().to_path_buf();
+        self.selection.insert_all(&cwd, names);
     }
 
     fn invert_selection(&mut self) {
-        for entry in &self.visible_entries {
-            let path = self.snapshot.path.join(&entry.name);
-            if !self.selection.remove(&path) {
-                self.selection.insert(path);
-            }
-        }
-    }
-
-    fn clear_selection(&mut self) {
-        self.selection.clear();
-    }
-
-    fn copy(&mut self) {
-        self.set_clipboard(false);
-    }
-
-    fn cut(&mut self) {
-        self.set_clipboard(true);
+        let names = self.tab.listing().visible_names();
+        let cwd = self.tab.cwd().to_path_buf();
+        self.selection.toggle(&cwd, names);
     }
 
     fn set_clipboard(&mut self, cut: bool) {
-        let paths = self.selection_paths();
+        let paths = self.targets();
         if paths.is_empty() {
             return;
         }
-        self.clipboard = Some(Clipboard {
-            paths: paths.into_iter().collect(),
-            cut,
-        });
+        self.clipboard = Some(Clipboard::new(paths, cut));
     }
 
-    fn selection_paths(&self) -> Vec<PathBuf> {
-        let paths: Vec<PathBuf> = self.selection.iter().cloned().collect();
-        if paths.is_empty() {
-            return match self.visible_entries.get(self.cursor) {
-                Some(entry) => vec![self.snapshot.path.join(&entry.name)],
-                None => Vec::new(),
-            };
+    fn targets(&self) -> Vec<PathBuf> {
+        let paths = self.selection.roots();
+        if !paths.is_empty() {
+            return paths;
         }
-        paths
+        self.tab.cursor_path().into_iter().collect()
     }
 
     // ---- Prompts ----
@@ -611,13 +438,19 @@ impl App {
     }
 
     fn cancel(&mut self) {
-        if self.filter.is_some() {
-            self.filter = None;
-            self.apply_filter();
-        } else if self.search.is_some() {
-            self.search = None;
+        if self.tab.listing().filter().is_some() {
+            self.set_filter("");
+        } else if self.tab.listing().search().is_some() {
+            self.tab.listing_mut().clear_search();
         } else if !self.selection.is_empty() {
             self.selection.clear();
+        }
+    }
+
+    fn cancel_input(&mut self, kind: InputKind) {
+        match kind {
+            InputKind::Filter => self.set_filter(""),
+            InputKind::Search => self.set_search(""),
         }
     }
 }
@@ -636,20 +469,4 @@ pub struct InputState {
 pub enum InputKind {
     Filter,
     Search,
-}
-
-pub struct Clipboard {
-    paths: BTreeSet<PathBuf>,
-    cut: bool,
-}
-
-impl Clipboard {
-    fn contains(&self, path: &Path) -> bool {
-        self.paths.contains(path)
-    }
-}
-
-pub struct ClipboardSummary {
-    pub count: usize,
-    pub cut: bool,
 }

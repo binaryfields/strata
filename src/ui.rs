@@ -7,8 +7,9 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
 use ratatui::Frame;
 
-use crate::app::{App, ClipboardSummary, InputKind, InputState, Mode};
+use crate::app::{App, InputKind, InputState, Mode};
 use crate::files::{Body, EntryKind, FileContent, FileEntry, LinkState};
+use crate::session::{Clipboard, Selection};
 
 const PARENT_HIGHLIGHT: Modifier = Modifier::REVERSED.union(Modifier::DIM);
 const CURSOR_HIGHLIGHT: Modifier = Modifier::REVERSED;
@@ -45,11 +46,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
     let home = std::env::home_dir();
     frame.render_widget(
-        path_line(
-            app.cwd(),
-            app.visible_entries().get(app.cursor()),
-            home.as_deref(),
-        ),
+        path_line(app.cwd(), app.current(), home.as_deref()),
         path_row,
     );
     if let (Some(area), Some(entries), Some(dir)) = (parent, app.parent(), app.cwd().parent()) {
@@ -58,10 +55,14 @@ pub fn draw(frame: &mut Frame, app: &App) {
             area,
             FileList {
                 entries,
+                rows: None,
                 dir,
                 cursor: app.parent_cursor(),
                 highlight: PARENT_HIGHLIGHT,
-                app,
+                markers: Markers {
+                    selection: app.selection(),
+                    clipboard: app.clipboard(),
+                },
             },
         );
     }
@@ -69,11 +70,15 @@ pub fn draw(frame: &mut Frame, app: &App) {
         frame,
         current,
         FileList {
-            entries: app.visible_entries(),
+            entries: app.entries(),
+            rows: Some(app.listing().rows()),
             dir: app.cwd(),
-            cursor: Some(app.cursor()),
+            cursor: Some(app.listing().cursor()),
             highlight: CURSOR_HIGHLIGHT,
-            app,
+            markers: Markers {
+                selection: app.selection(),
+                clipboard: app.clipboard(),
+            },
         },
     );
     render_preview(frame, preview, app);
@@ -88,10 +93,48 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
 struct FileList<'a> {
     entries: &'a [FileEntry],
+    rows: Option<&'a [usize]>,
     dir: &'a Path,
     cursor: Option<usize>,
     highlight: Modifier,
-    app: &'a App,
+    markers: Markers<'a>,
+}
+
+impl FileList<'_> {
+    fn len(&self) -> usize {
+        self.rows.map_or(self.entries.len(), <[usize]>::len)
+    }
+
+    fn at(&self, index: usize) -> &FileEntry {
+        match self.rows {
+            Some(rows) => &self.entries[rows[index]],
+            None => &self.entries[index],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Marker {
+    Selected,
+    Copied,
+    Cut,
+}
+
+#[derive(Clone, Copy)]
+pub struct Markers<'a> {
+    pub selection: &'a Selection,
+    pub clipboard: Option<&'a Clipboard>,
+}
+
+impl Markers<'_> {
+    pub fn get(&self, dir: &Path, name: &OsStr) -> Option<Marker> {
+        let path = dir.join(name);
+        match self.clipboard.filter(|clipboard| clipboard.contains(&path)) {
+            Some(clipboard) if clipboard.is_cut() => Some(Marker::Cut),
+            Some(_) => Some(Marker::Copied),
+            None => self.selection.contains(&path).then_some(Marker::Selected),
+        }
+    }
 }
 
 // ---- Panes ----
@@ -130,10 +173,14 @@ fn render_preview(frame: &mut Frame, area: Rect, app: &App) {
             body_area,
             FileList {
                 entries: &snapshot.entries,
+                rows: None,
                 dir: &preview.path,
                 cursor: None,
                 highlight: CURSOR_HIGHLIGHT,
-                app,
+                markers: Markers {
+                    selection: app.selection(),
+                    clipboard: app.clipboard(),
+                },
             },
         ),
         Body::File(content) => render_file(frame, body_area, content),
@@ -167,22 +214,17 @@ fn render_file(frame: &mut Frame, area: Rect, content: &FileContent) {
 }
 
 fn render_list(frame: &mut Frame, area: Rect, view: FileList) {
-    if view.entries.is_empty() {
+    let len = view.len();
+    if len == 0 {
         frame.render_widget(Line::from(" empty").dim(), area);
         return;
     }
     let rows = area.height as usize;
-    let offset = view
-        .cursor
-        .map_or(0, |c| scroll_offset(c, view.entries.len(), rows));
-    let lines: Vec<Line> = view
-        .entries
-        .iter()
-        .enumerate()
-        .skip(offset)
-        .take(rows)
-        .map(|(i, entry)| {
-            let gutter = gutter_color(view.app, view.dir, &entry.name);
+    let offset = view.cursor.map_or(0, |c| scroll_offset(c, len, rows));
+    let lines: Vec<Line> = (offset..len.min(offset + rows))
+        .map(|i| {
+            let entry = view.at(i);
+            let gutter = view.markers.get(view.dir, &entry.name).map(marker_color);
             let line = entry_line(entry, area.width as usize, gutter);
             if Some(i) == view.cursor {
                 line.style(entry_style(entry).add_modifier(view.highlight))
@@ -203,15 +245,11 @@ fn scroll_offset(cursor: usize, len: usize, rows: usize) -> usize {
         .min(len.saturating_sub(rows))
 }
 
-fn gutter_color(app: &App, dir: &Path, name: &OsStr) -> Option<Color> {
-    if app.is_cut(dir, name) {
-        Some(Color::LightRed)
-    } else if app.is_copied(dir, name) {
-        Some(Color::LightMagenta)
-    } else if app.is_selected(dir, name) {
-        Some(Color::Yellow)
-    } else {
-        None
+fn marker_color(marker: Marker) -> Color {
+    match marker {
+        Marker::Selected => Color::Yellow,
+        Marker::Copied => Color::LightMagenta,
+        Marker::Cut => Color::LightRed,
     }
 }
 
@@ -313,8 +351,12 @@ fn input_line(input: &InputState) -> Line<'static> {
 }
 
 fn status_line(app: &App) -> Line<'static> {
-    let len = app.visible_entries().len();
-    let position = if len == 0 { 0 } else { app.cursor() + 1 };
+    let len = app.listing().len();
+    let position = if len == 0 {
+        0
+    } else {
+        app.listing().cursor() + 1
+    };
     let mut spans = vec![Span::raw(format!(" {position}/{len}"))];
     let mut fragment = app.sort().by.label().to_owned();
     if app.sort().reverse {
@@ -323,16 +365,16 @@ fn status_line(app: &App) -> Line<'static> {
     if app.show_hidden() {
         fragment.push_str(" +hidden");
     }
-    if let Some(pattern) = app.filter() {
+    if let Some(pattern) = app.listing().filter() {
         fragment.push_str(&format!(" \u{b7} f:{pattern}"));
     }
-    let selected = app.selection_count();
+    let selected = app.selection().len();
     if selected > 0 {
         fragment.push_str(&format!(" \u{b7} {selected} selected"));
     }
-    if let Some(ClipboardSummary { count, cut }) = app.clipboard() {
-        let verb = if cut { "cut" } else { "copied" };
-        fragment.push_str(&format!(" \u{b7} {count} {verb}"));
+    if let Some(clipboard) = app.clipboard() {
+        let verb = if clipboard.is_cut() { "cut" } else { "copied" };
+        fragment.push_str(&format!(" \u{b7} {} {verb}", clipboard.len()));
     }
     spans.push(Span::raw("  "));
     spans.push(Span::styled(fragment, Style::new().dim()));

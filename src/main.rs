@@ -7,7 +7,7 @@ mod config;
 mod files;
 mod key;
 mod open;
-mod pattern;
+mod session;
 mod terminal;
 mod ui;
 
