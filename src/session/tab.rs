@@ -44,6 +44,10 @@ impl Tab {
         self.listing.path()
     }
 
+    pub fn generation(&self) -> u64 {
+        self.listing.generation()
+    }
+
     pub fn cursor_path(&self) -> Option<PathBuf> {
         self.listing
             .cursor_entry()

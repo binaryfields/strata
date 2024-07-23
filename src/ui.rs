@@ -1,6 +1,5 @@
 use std::ffi::OsStr;
 use std::path::Path;
-use std::sync::OnceLock;
 
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
@@ -14,9 +13,6 @@ use crate::session::{Clipboard, Selection};
 const PARENT_HIGHLIGHT: Modifier = Modifier::REVERSED.union(Modifier::DIM);
 const CURSOR_HIGHLIGHT: Modifier = Modifier::REVERSED;
 const THREE_PANE_MIN_WIDTH: u16 = 80;
-
-static USER_HOST: OnceLock<String> = OnceLock::new();
-
 const SCROLL_MARGIN: usize = 3;
 const GUTTER_WIDTH: usize = 2;
 
@@ -42,14 +38,22 @@ pub fn draw(frame: &mut Frame, app: &App) {
         Constraint::Length(1),
     ])
     .areas(frame.size());
-    let (parent, current, preview) = pane_areas(panes, app.config().ui.ratio);
+    let (parent, current, preview) = pane_areas(panes, app.session().config().ui.ratio);
 
-    let home = std::env::home_dir();
     frame.render_widget(
-        path_line(app.cwd(), app.current(), home.as_deref()),
+        path_line(
+            app.session().tab.cwd(),
+            app.current(),
+            app.session().home(),
+            app.session().user_host(),
+        ),
         path_row,
     );
-    if let (Some(area), Some(entries), Some(dir)) = (parent, app.parent(), app.cwd().parent()) {
+    if let (Some(area), Some(entries), Some(dir)) = (
+        parent,
+        app.session().tab.parent(),
+        app.session().tab.cwd().parent(),
+    ) {
         render_list(
             frame,
             area,
@@ -57,11 +61,11 @@ pub fn draw(frame: &mut Frame, app: &App) {
                 entries,
                 rows: None,
                 dir,
-                cursor: app.parent_cursor(),
+                cursor: app.session().tab.parent_cursor(),
                 highlight: PARENT_HIGHLIGHT,
                 markers: Markers {
-                    selection: app.selection(),
-                    clipboard: app.clipboard(),
+                    selection: &app.session().selection,
+                    clipboard: app.session().clipboard(),
                 },
             },
         );
@@ -70,14 +74,14 @@ pub fn draw(frame: &mut Frame, app: &App) {
         frame,
         current,
         FileList {
-            entries: app.entries(),
-            rows: Some(app.listing().rows()),
-            dir: app.cwd(),
-            cursor: Some(app.listing().cursor()),
+            entries: app.session().tab.listing().entries(),
+            rows: Some(app.session().tab.listing().rows()),
+            dir: app.session().tab.cwd(),
+            cursor: Some(app.session().tab.listing().cursor()),
             highlight: CURSOR_HIGHLIGHT,
             markers: Markers {
-                selection: app.selection(),
-                clipboard: app.clipboard(),
+                selection: &app.session().selection,
+                clipboard: app.session().clipboard(),
             },
         },
     );
@@ -152,7 +156,7 @@ fn pane_areas(area: Rect, ratio: [u32; 3]) -> (Option<Rect>, Rect, Rect) {
 }
 
 fn render_preview(frame: &mut Frame, area: Rect, app: &App) {
-    let preview = app.preview();
+    let preview = app.session().preview();
     let mut body_area = area;
     if let Some(target) = &preview.link {
         let label = truncate_to_width(&format!(" -> {}", target.display()), area.width as usize);
@@ -178,8 +182,8 @@ fn render_preview(frame: &mut Frame, area: Rect, app: &App) {
                 cursor: None,
                 highlight: CURSOR_HIGHLIGHT,
                 markers: Markers {
-                    selection: app.selection(),
-                    clipboard: app.clipboard(),
+                    selection: &app.session().selection,
+                    clipboard: app.session().clipboard(),
                 },
             },
         ),
@@ -285,14 +289,19 @@ fn entry_style(entry: &FileEntry) -> Style {
 
 // ---- Path ----
 
-fn path_line(cwd: &Path, entry: Option<&FileEntry>, home: Option<&Path>) -> Line<'static> {
+fn path_line(
+    cwd: &Path,
+    entry: Option<&FileEntry>,
+    home: Option<&Path>,
+    user_host: &str,
+) -> Line<'static> {
     let mut dir = abbreviate_home(cwd, home);
     if !dir.ends_with('/') {
         dir.push('/');
     }
     let mut spans = vec![
         Span::raw(" "),
-        Span::styled(user_host().to_owned(), Style::new().fg(Color::LightGreen)),
+        Span::styled(user_host.to_owned(), Style::new().fg(Color::LightGreen)),
         Span::raw(":"),
         Span::styled(dir, Style::new().fg(Color::LightBlue)),
     ];
@@ -312,14 +321,6 @@ fn abbreviate_home(path: &Path, home: Option<&Path>) -> String {
         }
     }
     path.display().to_string()
-}
-
-fn user_host() -> &'static str {
-    USER_HOST.get_or_init(|| {
-        let user = whoami::username();
-        let host = whoami::fallible::hostname().unwrap_or_else(|_| "localhost".to_owned());
-        format!("{user}@{host}")
-    })
 }
 
 // ---- Help ----
@@ -351,34 +352,34 @@ fn input_line(input: &InputState) -> Line<'static> {
 }
 
 fn status_line(app: &App) -> Line<'static> {
-    let len = app.listing().len();
+    let len = app.session().tab.listing().len();
     let position = if len == 0 {
         0
     } else {
-        app.listing().cursor() + 1
+        app.session().tab.listing().cursor() + 1
     };
     let mut spans = vec![Span::raw(format!(" {position}/{len}"))];
-    let mut fragment = app.sort().by.label().to_owned();
-    if app.sort().reverse {
+    let mut fragment = app.session().config().sort.by.label().to_owned();
+    if app.session().config().sort.reverse {
         fragment.push_str(" rev");
     }
-    if app.show_hidden() {
+    if app.session().config().ui.show_hidden {
         fragment.push_str(" +hidden");
     }
-    if let Some(pattern) = app.listing().filter() {
+    if let Some(pattern) = app.session().tab.listing().filter() {
         fragment.push_str(&format!(" \u{b7} f:{pattern}"));
     }
-    let selected = app.selection().len();
+    let selected = app.session().selection.len();
     if selected > 0 {
         fragment.push_str(&format!(" \u{b7} {selected} selected"));
     }
-    if let Some(clipboard) = app.clipboard() {
+    if let Some(clipboard) = app.session().clipboard() {
         let verb = if clipboard.is_cut() { "cut" } else { "copied" };
         fragment.push_str(&format!(" \u{b7} {} {verb}", clipboard.len()));
     }
     spans.push(Span::raw("  "));
     spans.push(Span::styled(fragment, Style::new().dim()));
-    if let Some(err) = app.status() {
+    if let Some(err) = app.session().status() {
         spans.push(Span::raw("  "));
         spans.push(Span::styled(err.to_owned(), Style::new().fg(Color::Red)));
     }

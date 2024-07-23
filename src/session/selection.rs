@@ -1,4 +1,5 @@
 use std::collections::{BTreeSet, HashMap};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 #[derive(Default)]
@@ -23,6 +24,10 @@ impl Selection {
 
     pub fn clear(&mut self) {
         self.paths.clear();
+    }
+
+    pub fn prune_missing(&mut self) {
+        self.paths.retain(|path| fs::symlink_metadata(path).is_ok());
     }
 
     pub fn contains(&self, path: &Path) -> bool {

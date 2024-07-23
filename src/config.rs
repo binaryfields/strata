@@ -38,12 +38,12 @@ impl Config {
         }
     }
 
-    pub fn preview_options(&self) -> PreviewOptions {
-        PreviewOptions {
+    pub fn preview_options(&self) -> Option<PreviewOptions> {
+        self.preview.enabled.then(|| PreviewOptions {
             list: self.list_options(),
             max_bytes: self.preview.max_bytes,
             tab_width: self.preview.tab_width,
-        }
+        })
     }
 }
 

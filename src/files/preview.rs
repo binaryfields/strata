@@ -11,6 +11,17 @@ pub struct Preview {
     pub body: Body,
 }
 
+impl Preview {
+    pub fn read(path: PathBuf, entry: &FileEntry, options: &PreviewOptions) -> Preview {
+        let link = entry
+            .is_symlink()
+            .then(|| fs::read_link(&path).ok())
+            .flatten();
+        let body = read_body(&path, entry, options);
+        Preview { path, link, body }
+    }
+}
+
 #[derive(Default)]
 pub enum Body {
     #[default]
@@ -26,12 +37,8 @@ pub struct PreviewOptions {
     pub tab_width: usize,
 }
 
-pub fn build(path: &Path, entry: &FileEntry, options: &PreviewOptions) -> Preview {
-    let link = entry
-        .is_symlink()
-        .then(|| fs::read_link(path).ok())
-        .flatten();
-    let body = match entry.kind {
+fn read_body(path: &Path, entry: &FileEntry, options: &PreviewOptions) -> Body {
+    match entry.kind {
         EntryKind::Dir => match DirSnapshot::read(path, &options.list) {
             Ok(snapshot) => Body::Dir(snapshot),
             Err(err) => Body::Error(err.to_string()),
@@ -40,10 +47,5 @@ pub fn build(path: &Path, entry: &FileEntry, options: &PreviewOptions) -> Previe
             Ok(content) => Body::File(content),
             Err(err) => Body::Error(err.to_string()),
         },
-    };
-    Preview {
-        path: path.to_path_buf(),
-        link,
-        body,
     }
 }

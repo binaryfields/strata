@@ -36,6 +36,10 @@ impl Listing {
         &self.snapshot.path
     }
 
+    pub fn generation(&self) -> u64 {
+        self.snapshot.generation
+    }
+
     pub fn entries(&self) -> &[FileEntry] {
         &self.snapshot.entries
     }
