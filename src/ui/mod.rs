@@ -1,4 +1,3 @@
-use std::ffi::OsStr;
 use std::path::Path;
 
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -6,9 +5,16 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
 use ratatui::Frame;
 
-use crate::app::{App, InputKind, InputState, Mode};
+use crate::app::App;
 use crate::files::{Body, EntryKind, FileContent, FileEntry, LinkState};
-use crate::session::{Clipboard, Selection};
+use crate::ui::marker::{Marker, Markers};
+
+pub use help::Help;
+pub use prompt::{Input, InputKind, Prompt};
+
+mod help;
+mod marker;
+mod prompt;
 
 const PARENT_HIGHLIGHT: Modifier = Modifier::REVERSED.union(Modifier::DIM);
 const CURSOR_HIGHLIGHT: Modifier = Modifier::REVERSED;
@@ -16,30 +22,21 @@ const THREE_PANE_MIN_WIDTH: u16 = 80;
 const SCROLL_MARGIN: usize = 3;
 const GUTTER_WIDTH: usize = 2;
 
-const HELP: &[(&str, &str)] = &[
-    ("Up / Down", "move the cursor"),
-    ("Ctrl+u / Ctrl+d", "half a page up / down"),
-    ("Home / End", "top / bottom"),
-    ("Left", "parent directory"),
-    ("Right  Enter", "enter directory / open file"),
-    ("~ / -", "home / previous directory"),
-    (".", "toggle hidden files"),
-    ("s / S", "cycle sort key / reverse"),
-    ("Ctrl+r", "refresh"),
-    ("o", "open with the system opener"),
-    ("?", "this help (any key closes)"),
-    ("q  Ctrl+c", "quit"),
-];
+#[derive(Default)]
+pub struct Screen {
+    pub pane: Pane,
+    pub prompt: Option<Prompt>,
+}
+
+#[derive(Default)]
+pub enum Pane {
+    #[default]
+    Browse,
+    Help(Help),
+}
 
 pub fn draw(frame: &mut Frame, app: &App) {
-    let [path_row, panes, status_row] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Min(0),
-        Constraint::Length(1),
-    ])
-    .areas(frame.size());
-    let (parent, current, preview) = pane_areas(panes, app.session().config().ui.ratio);
-
+    let [path_row, panes, status_row] = frame_rows(frame.size());
     frame.render_widget(
         path_line(
             app.session().tab.cwd(),
@@ -49,6 +46,51 @@ pub fn draw(frame: &mut Frame, app: &App) {
         ),
         path_row,
     );
+    match &app.screen().pane {
+        Pane::Browse => render_panes(frame, panes, app),
+        Pane::Help(help) => help.render(panes, frame.buffer_mut()),
+    }
+    match &app.screen().prompt {
+        Some(prompt) => prompt.render(status_row, frame.buffer_mut()),
+        None => frame.render_widget(status_line(app), status_row),
+    }
+}
+
+struct FileList<'a> {
+    entries: &'a [FileEntry],
+    rows: Option<&'a [usize]>,
+    dir: &'a Path,
+    cursor: Option<usize>,
+    highlight: Modifier,
+    markers: Markers<'a>,
+}
+
+impl FileList<'_> {
+    fn len(&self) -> usize {
+        self.rows.map_or(self.entries.len(), <[usize]>::len)
+    }
+
+    fn at(&self, index: usize) -> &FileEntry {
+        match self.rows {
+            Some(rows) => &self.entries[rows[index]],
+            None => &self.entries[index],
+        }
+    }
+}
+
+// ---- Panes ----
+
+fn frame_rows(area: Rect) -> [Rect; 3] {
+    Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(0),
+        Constraint::Length(1),
+    ])
+    .areas(area)
+}
+
+fn render_panes(frame: &mut Frame, area: Rect, app: &App) {
+    let (parent, current, preview) = pane_areas(area, app.session().config().ui.ratio);
     if let (Some(area), Some(entries), Some(dir)) = (
         parent,
         app.session().tab.parent(),
@@ -86,62 +128,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         },
     );
     render_preview(frame, preview, app);
-    if app.is_help_open() {
-        render_help(frame, panes);
-    }
-    match app.mode() {
-        Mode::Input(input) => frame.render_widget(input_line(input), status_row),
-        Mode::Normal => frame.render_widget(status_line(app), status_row),
-    }
 }
-
-struct FileList<'a> {
-    entries: &'a [FileEntry],
-    rows: Option<&'a [usize]>,
-    dir: &'a Path,
-    cursor: Option<usize>,
-    highlight: Modifier,
-    markers: Markers<'a>,
-}
-
-impl FileList<'_> {
-    fn len(&self) -> usize {
-        self.rows.map_or(self.entries.len(), <[usize]>::len)
-    }
-
-    fn at(&self, index: usize) -> &FileEntry {
-        match self.rows {
-            Some(rows) => &self.entries[rows[index]],
-            None => &self.entries[index],
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Marker {
-    Selected,
-    Copied,
-    Cut,
-}
-
-#[derive(Clone, Copy)]
-pub struct Markers<'a> {
-    pub selection: &'a Selection,
-    pub clipboard: Option<&'a Clipboard>,
-}
-
-impl Markers<'_> {
-    pub fn get(&self, dir: &Path, name: &OsStr) -> Option<Marker> {
-        let path = dir.join(name);
-        match self.clipboard.filter(|clipboard| clipboard.contains(&path)) {
-            Some(clipboard) if clipboard.is_cut() => Some(Marker::Cut),
-            Some(_) => Some(Marker::Copied),
-            None => self.selection.contains(&path).then_some(Marker::Selected),
-        }
-    }
-}
-
-// ---- Panes ----
 
 fn pane_areas(area: Rect, ratio: [u32; 3]) -> (Option<Rect>, Rect, Rect) {
     let three = area.width >= THREE_PANE_MIN_WIDTH;
@@ -323,33 +310,7 @@ fn abbreviate_home(path: &Path, home: Option<&Path>) -> String {
     path.display().to_string()
 }
 
-// ---- Help ----
-
-fn render_help(frame: &mut Frame, area: Rect) {
-    frame.render_widget(ratatui::widgets::Clear, area);
-    let mut lines = vec![Line::from(" keys").bold()];
-    for (keys, what) in HELP {
-        lines.push(Line::from(vec![
-            Span::raw(format!(" {keys:<14}")),
-            Span::styled((*what).to_owned(), Style::new().dim()),
-        ]));
-    }
-    frame.render_widget(Text::from(lines), area);
-}
-
 // ---- Status ----
-
-fn input_line(input: &InputState) -> Line<'static> {
-    let prompt = match input.kind {
-        InputKind::Filter => " filter: ",
-        InputKind::Search => " /",
-    };
-    Line::from(vec![
-        Span::styled(prompt, Style::new().dim()),
-        Span::raw(input.text.clone()),
-        Span::styled(" ", Style::new().add_modifier(Modifier::REVERSED)),
-    ])
-}
 
 fn status_line(app: &App) -> Line<'static> {
     let len = app.session().tab.listing().len();

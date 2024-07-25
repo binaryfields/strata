@@ -7,6 +7,7 @@ use crate::files::{is_binary, EntryKind, FileEntry, LinkState};
 use crate::key::{Code, Key, Modifiers};
 use crate::session::{SearchOutcome, Session};
 use crate::terminal::{self, TerminalGuard};
+use crate::ui::{Help, Input, InputKind, Pane, Prompt, Screen};
 use crate::{open, ui};
 
 pub fn run(cwd: PathBuf, config: Config, notice: Option<String>) -> io::Result<()> {
@@ -51,8 +52,7 @@ pub enum Control {
 
 pub struct App {
     session: Session,
-    mode: Mode,
-    help: bool,
+    screen: Screen,
 }
 
 impl App {
@@ -60,8 +60,7 @@ impl App {
         let session = Session::new(cwd, config)?;
         Ok(App {
             session,
-            mode: Mode::Normal,
-            help: false,
+            screen: Screen::default(),
         })
     }
 
@@ -69,63 +68,49 @@ impl App {
         &self.session
     }
 
+    pub fn screen(&self) -> &Screen {
+        &self.screen
+    }
+
     pub fn current(&self) -> Option<&FileEntry> {
         self.session.tab.listing().cursor_entry()
-    }
-
-    pub fn is_help_open(&self) -> bool {
-        self.help
-    }
-
-    pub fn mode(&self) -> &Mode {
-        &self.mode
     }
 
     // ---- Input ----
 
     fn handle_key(&mut self, key: Key) -> Control {
         self.session.clear_status();
-        self.dispatch(key)
+        match (&self.screen.prompt, &self.screen.pane) {
+            (Some(Prompt::Input(_)), _) => self.handle_input_key(key),
+            (None, Pane::Browse) => self.handle_action_key(key),
+            (None, Pane::Help(_)) => self.handle_help_key(),
+        }
     }
 
-    fn dispatch(&mut self, key: Key) -> Control {
-        if self.help {
-            self.help = false;
-            return Control::Continue;
-        }
-        if matches!(self.mode, Mode::Input(_)) {
-            return self.handle_input_key(key);
-        }
-        self.handle_action_key(key)
+    fn handle_help_key(&mut self) -> Control {
+        self.screen.pane = Pane::Browse;
+        Control::Continue
     }
 
     fn handle_input_key(&mut self, key: Key) -> Control {
-        let input = match &mut self.mode {
-            Mode::Input(input) => input,
-            _ => return Control::Continue,
+        let input = match &mut self.screen.prompt {
+            Some(Prompt::Input(input)) => input,
+            None => return Control::Continue,
         };
-        let kind = input.kind;
+        let mods = key.mods;
+        let plain = mods == Modifiers::default();
         match key.code {
-            Code::Esc => {
-                self.mode = Mode::Normal;
-                self.cancel_input(kind);
-            }
-            Code::Enter => {
-                let text = input.text.clone();
-                self.mode = Mode::Normal;
-                if text.is_empty() {
-                    self.cancel_input(kind);
-                }
-            }
-            Code::Up => self.move_by(-1),
-            Code::Down => self.move_by(1),
+            Code::Esc => self.cancel_prompt(),
+            Code::Enter => self.submit_prompt(),
+            Code::Up if plain => self.move_by(-1),
+            Code::Down if plain => self.move_by(1),
             Code::Backspace => {
-                input.text.pop();
-                self.input_changed(kind);
+                input.pop();
+                self.prompt_changed();
             }
-            Code::Char(c) if !key.mods.ctrl && !key.mods.alt && !key.mods.meta => {
-                input.text.push(c);
-                self.input_changed(kind);
+            Code::Char(c) if !mods.ctrl && !mods.alt && !mods.meta => {
+                input.push(c);
+                self.prompt_changed();
             }
             _ => {}
         }
@@ -149,8 +134,12 @@ impl App {
             Code::Right | Code::Enter if plain => return self.activate(),
             Code::Char('-') if plain => self.go_back(),
             Code::Char('~') if shifted => self.go_home(),
-            Code::Char('f') if plain => self.start_input(InputKind::Filter),
-            Code::Char('/') if plain => self.start_input(InputKind::Search),
+            Code::Char('f') if plain => {
+                self.start_input(Input::new(InputKind::Filter, String::new()))
+            }
+            Code::Char('/') if plain => {
+                self.start_input(Input::new(InputKind::Search, String::new()))
+            }
             Code::Char('n') if plain => self.repeat_search(1),
             Code::Char('N') if shifted => self.repeat_search(-1),
             Code::Char('.') if plain => self.toggle_hidden(),
@@ -164,24 +153,13 @@ impl App {
             Code::Char('c') if plain => self.set_clipboard(false),
             Code::Char('x') if plain => self.set_clipboard(true),
             Code::Char('o') if plain => return self.open_external(),
-            Code::Char('?') if shifted => self.help = true,
+            Code::Char('?') if shifted => self.screen.pane = Pane::Help(Help),
             Code::Char('q') if plain => return Control::Quit,
             Code::Char('c') if mods.ctrl => return Control::Quit,
             Code::Esc if plain => self.cancel(),
             _ => {}
         }
         Control::Continue
-    }
-
-    fn input_changed(&mut self, kind: InputKind) {
-        let text = match &self.mode {
-            Mode::Input(input) => input.text.clone(),
-            _ => return,
-        };
-        match kind {
-            InputKind::Filter => self.set_filter(&text),
-            InputKind::Search => self.set_search(&text),
-        }
     }
 
     // ---- Navigation ----
@@ -338,11 +316,8 @@ impl App {
 
     // ---- Prompts ----
 
-    fn start_input(&mut self, kind: InputKind) {
-        self.mode = Mode::Input(InputState {
-            kind,
-            text: String::new(),
-        });
+    fn start_input(&mut self, input: Input) {
+        self.screen.prompt = Some(Prompt::Input(input));
     }
 
     fn cancel(&mut self) {
@@ -355,26 +330,39 @@ impl App {
         }
     }
 
-    fn cancel_input(&mut self, kind: InputKind) {
-        match kind {
-            InputKind::Filter => self.set_filter(""),
-            InputKind::Search => self.set_search(""),
+    fn submit_prompt(&mut self) {
+        if let Some(Prompt::Input(input)) = self.screen.prompt.take() {
+            let (kind, text) = input.into_parts();
+            self.submit(kind, text);
         }
     }
-}
 
-pub enum Mode {
-    Normal,
-    Input(InputState),
-}
+    fn cancel_prompt(&mut self) {
+        if let Some(Prompt::Input(input)) = self.screen.prompt.take() {
+            let (kind, _) = input.into_parts();
+            self.edit(&kind, "");
+        }
+    }
 
-pub struct InputState {
-    pub kind: InputKind,
-    pub text: String,
-}
+    fn prompt_changed(&mut self) {
+        let (kind, text) = match &self.screen.prompt {
+            Some(Prompt::Input(input)) => (input.kind().clone(), input.text().to_owned()),
+            None => return,
+        };
+        self.edit(&kind, &text);
+    }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum InputKind {
-    Filter,
-    Search,
+    fn submit(&mut self, kind: InputKind, text: String) {
+        match kind {
+            InputKind::Filter | InputKind::Search if text.is_empty() => self.edit(&kind, ""),
+            InputKind::Filter | InputKind::Search => {}
+        }
+    }
+
+    fn edit(&mut self, kind: &InputKind, text: &str) {
+        match kind {
+            InputKind::Filter => self.set_filter(text),
+            InputKind::Search => self.set_search(text),
+        }
+    }
 }
