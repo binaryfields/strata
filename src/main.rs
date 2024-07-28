@@ -7,6 +7,7 @@ mod config;
 mod files;
 mod key;
 mod open;
+mod ops;
 mod session;
 mod terminal;
 mod ui;

@@ -1,10 +1,11 @@
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::config::Config;
 use crate::files::{is_binary, EntryKind, FileEntry, LinkState};
 use crate::key::{Code, Key, Modifiers};
+use crate::ops;
 use crate::session::{SearchOutcome, Session};
 use crate::terminal::{self, TerminalGuard};
 use crate::ui::{Help, Input, InputKind, Pane, Prompt, Screen};
@@ -102,8 +103,8 @@ impl App {
         match key.code {
             Code::Esc => self.cancel_prompt(),
             Code::Enter => self.submit_prompt(),
-            Code::Up if plain => self.move_by(-1),
-            Code::Down if plain => self.move_by(1),
+            Code::Up if plain => self.prompt_steer(-1),
+            Code::Down if plain => self.prompt_steer(1),
             Code::Backspace => {
                 input.pop();
                 self.prompt_changed();
@@ -153,6 +154,10 @@ impl App {
             Code::Char('c') if plain => self.set_clipboard(false),
             Code::Char('x') if plain => self.set_clipboard(true),
             Code::Char('o') if plain => return self.open_external(),
+            Code::Char('r') if plain => self.start_rename(),
+            Code::Char('a') if plain => {
+                self.start_input(Input::new(InputKind::Create, String::new()))
+            }
             Code::Char('?') if shifted => self.screen.pane = Pane::Help(Help),
             Code::Char('q') if plain => return Control::Quit,
             Code::Char('c') if mods.ctrl => return Control::Quit,
@@ -314,6 +319,35 @@ impl App {
         self.session.set_clipboard(paths, cut);
     }
 
+    fn start_rename(&mut self) {
+        let name = match self.current() {
+            Some(entry) => entry.name.clone(),
+            None => return,
+        };
+        let text = name.to_string_lossy().into_owned();
+        self.screen.prompt = Some(Prompt::Input(Input::new(InputKind::Rename(name), text)));
+    }
+
+    fn commit_rename(&mut self, from: &OsStr, to: &str) {
+        if to.is_empty() || to == from.to_string_lossy() {
+            return;
+        }
+        match ops::rename(self.session.tab.cwd(), from, to) {
+            Ok(focus) => self.reload(Some(focus)),
+            Err(message) => self.session.notify(message),
+        }
+    }
+
+    fn commit_create(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        match ops::create(self.session.tab.cwd(), text) {
+            Ok(focus) => self.reload(focus),
+            Err(message) => self.session.notify(message),
+        }
+    }
+
     // ---- Prompts ----
 
     fn start_input(&mut self, input: Input) {
@@ -352,10 +386,20 @@ impl App {
         self.edit(&kind, &text);
     }
 
+    fn prompt_steer(&mut self, delta: isize) {
+        let kind = match &self.screen.prompt {
+            Some(Prompt::Input(input)) => input.kind().clone(),
+            None => return,
+        };
+        self.steer(&kind, delta);
+    }
+
     fn submit(&mut self, kind: InputKind, text: String) {
         match kind {
             InputKind::Filter | InputKind::Search if text.is_empty() => self.edit(&kind, ""),
             InputKind::Filter | InputKind::Search => {}
+            InputKind::Rename(from) => self.commit_rename(&from, &text),
+            InputKind::Create => self.commit_create(&text),
         }
     }
 
@@ -363,6 +407,14 @@ impl App {
         match kind {
             InputKind::Filter => self.set_filter(text),
             InputKind::Search => self.set_search(text),
+            InputKind::Rename(_) | InputKind::Create => {}
+        }
+    }
+
+    fn steer(&mut self, kind: &InputKind, delta: isize) {
+        match kind {
+            InputKind::Filter | InputKind::Search => self.move_by(delta),
+            InputKind::Rename(_) | InputKind::Create => {}
         }
     }
 }

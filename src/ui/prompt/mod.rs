@@ -1,3 +1,5 @@
+use std::ffi::OsString;
+
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
@@ -21,6 +23,8 @@ impl Prompt {
 pub enum InputKind {
     Filter,
     Search,
+    Rename(OsString),
+    Create,
 }
 
 impl InputKind {
@@ -28,6 +32,8 @@ impl InputKind {
         match self {
             InputKind::Filter => " filter: ",
             InputKind::Search => " /",
+            InputKind::Rename(_) => " rename: ",
+            InputKind::Create => " create: ",
         }
     }
 }
