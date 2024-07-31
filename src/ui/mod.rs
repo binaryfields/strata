@@ -52,7 +52,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     }
     match &app.screen().prompt {
         Some(prompt) => prompt.render(status_row, frame.buffer_mut()),
-        None => frame.render_widget(status_line(app), status_row),
+        None => render_status_row(frame, status_row, app),
     }
 }
 
@@ -311,6 +311,13 @@ fn abbreviate_home(path: &Path, home: Option<&Path>) -> String {
 }
 
 // ---- Status ----
+
+fn render_status_row(frame: &mut Frame, status_row: Rect, app: &App) {
+    match app.progress_line() {
+        Some(line) => frame.render_widget(Line::from(format!(" {line}")), status_row),
+        None => frame.render_widget(status_line(app), status_row),
+    }
+}
 
 fn status_line(app: &App) -> Line<'static> {
     let len = app.session().tab.listing().len();

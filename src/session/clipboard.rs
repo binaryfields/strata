@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use crate::job::{JobKind, JobRequest};
+
 pub struct Clipboard {
     paths: BTreeSet<PathBuf>,
     cut: bool,
@@ -24,5 +26,13 @@ impl Clipboard {
 
     pub fn len(&self) -> usize {
         self.paths.len()
+    }
+
+    pub fn request(&self, dest: PathBuf) -> JobRequest {
+        JobRequest {
+            kind: JobKind::Copy,
+            sources: self.paths.iter().cloned().collect(),
+            dest,
+        }
     }
 }

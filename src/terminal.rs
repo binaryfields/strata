@@ -1,5 +1,6 @@
 use std::io;
 use std::panic;
+use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::terminal::{
@@ -37,7 +38,12 @@ pub fn open() -> io::Result<Term> {
     Terminal::new(CrosstermBackend::new(io::stdout()))
 }
 
-pub fn next_key() -> io::Result<Option<Key>> {
+pub fn next_key(timeout: Option<Duration>) -> io::Result<Option<Key>> {
+    if let Some(timeout) = timeout {
+        if !event::poll(timeout)? {
+            return Ok(None);
+        }
+    }
     match event::read()? {
         Event::Key(event) => Ok(key_from_event(event)),
         _ => Ok(None),

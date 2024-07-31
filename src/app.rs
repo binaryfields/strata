@@ -1,6 +1,7 @@
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::config::Config;
 use crate::files::{is_binary, EntryKind, FileEntry, LinkState};
@@ -10,6 +11,8 @@ use crate::session::{SearchOutcome, Session};
 use crate::terminal::{self, TerminalGuard};
 use crate::ui::{Help, Input, InputKind, Pane, Prompt, Screen};
 use crate::{open, ui};
+
+const TICK: Duration = Duration::from_millis(50);
 
 pub fn run(cwd: PathBuf, config: Config, notice: Option<String>) -> io::Result<()> {
     let _guard = TerminalGuard::new()?;
@@ -22,7 +25,8 @@ pub fn run(cwd: PathBuf, config: Config, notice: Option<String>) -> io::Result<(
         app.session.settle();
         terminal.draw(|frame| ui::draw(frame, &app))?;
         app.set_page_rows(ui::page_rows(terminal.size()?.height));
-        let combo = match terminal::next_key()? {
+        let timeout = app.session.busy().then_some(TICK);
+        let combo = match terminal::next_key(timeout)? {
             Some(combo) => combo,
             None => continue,
         };
@@ -38,7 +42,10 @@ pub fn run(cwd: PathBuf, config: Config, notice: Option<String>) -> io::Result<(
                     app.session.notify(err);
                 }
             }
-            Control::Quit => return Ok(()),
+            Control::Quit => {
+                app.session.shutdown();
+                return Ok(());
+            }
         }
     }
 }
@@ -77,10 +84,30 @@ impl App {
         self.session.tab.listing().cursor_entry()
     }
 
+    pub fn progress_line(&self) -> Option<String> {
+        let progress = self.session.jobs.progress()?;
+        let label = match &progress.item {
+            Some(item) => item.as_str(),
+            None => "measuring",
+        };
+        let mut line = format!(
+            "{} {}/{} \u{b7} {label} \u{b7} esc cancels",
+            progress.kind.label(),
+            progress.position,
+            progress.total
+        );
+        if progress.queued > 0 {
+            line.push_str(&format!(" \u{b7} +{}", progress.queued));
+        }
+        Some(line)
+    }
+
     // ---- Input ----
 
     fn handle_key(&mut self, key: Key) -> Control {
-        self.session.clear_status();
+        if self.screen.prompt.is_none() {
+            self.session.clear_status();
+        }
         match (&self.screen.prompt, &self.screen.pane) {
             (Some(Prompt::Input(_)), _) => self.handle_input_key(key),
             (None, Pane::Browse) => self.handle_action_key(key),
@@ -153,6 +180,8 @@ impl App {
             Code::Char('u') if plain => self.session.selection.clear(),
             Code::Char('c') if plain => self.set_clipboard(false),
             Code::Char('x') if plain => self.set_clipboard(true),
+            Code::Char('v') if plain => self.paste(),
+            Code::Char('B') if shifted => self.clear_clipboard(),
             Code::Char('o') if plain => return self.open_external(),
             Code::Char('r') if plain => self.start_rename(),
             Code::Char('a') if plain => {
@@ -319,6 +348,17 @@ impl App {
         self.session.set_clipboard(paths, cut);
     }
 
+    fn paste(&mut self) {
+        if let Err(message) = self.session.paste() {
+            self.session.notify(message);
+        }
+    }
+
+    fn clear_clipboard(&mut self) {
+        self.session.clear_clipboard();
+        self.session.notify("clipboard cleared".to_owned());
+    }
+
     fn start_rename(&mut self) {
         let name = match self.current() {
             Some(entry) => entry.name.clone(),
@@ -355,7 +395,9 @@ impl App {
     }
 
     fn cancel(&mut self) {
-        if self.session.tab.listing().filter().is_some() {
+        if self.session.busy() {
+            self.session.jobs.cancel_all();
+        } else if self.session.tab.listing().filter().is_some() {
             self.set_filter("");
         } else if self.session.tab.listing().search().is_some() {
             self.session.tab.listing_mut().clear_search();

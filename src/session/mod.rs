@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use self::inspector::Inspector;
 use crate::config::Config;
 use crate::files::Preview;
+use crate::ops::Jobs;
 
 pub use clipboard::Clipboard;
 pub use listing::SearchOutcome;
@@ -21,6 +22,7 @@ pub struct Session {
     config: Config,
     pub tab: Tab,
     pub selection: Selection,
+    pub jobs: Jobs,
     status: Option<String>,
     user_host: String,
     home: Option<PathBuf>,
@@ -36,6 +38,7 @@ impl Session {
             config,
             tab,
             selection: Selection::default(),
+            jobs: Jobs::default(),
             status: None,
             user_host: user_host(),
             home: std::env::home_dir(),
@@ -70,9 +73,35 @@ impl Session {
     }
 
     pub fn settle(&mut self) {
+        for outcome in self.jobs.drain_finished() {
+            let mut summary = if outcome.cancelled && outcome.done < outcome.total {
+                format!(
+                    "cancelled - {} {}/{}",
+                    outcome.kind.past_tense(),
+                    outcome.done,
+                    outcome.total
+                )
+            } else {
+                format!("{} {}", outcome.kind.past_tense(), outcome.done)
+            };
+            if let Some(first) = outcome.failures.first() {
+                summary.push_str(&format!(
+                    " \u{b7} {} failed: {}: {}",
+                    outcome.failures.len(),
+                    first.name,
+                    first.message
+                ));
+            }
+            let _ = self.tab.reload(None);
+            self.notify(summary);
+        }
         self.prune_selection();
         self.inspector
             .refresh(&self.tab, self.config.preview_options());
+    }
+
+    pub fn busy(&self) -> bool {
+        !self.jobs.is_empty()
     }
 
     pub fn resumed(&mut self, result: Result<(), String>) {
@@ -82,6 +111,10 @@ impl Session {
         if let Err(err) = self.tab.reload(None) {
             self.notify(err);
         }
+    }
+
+    pub fn shutdown(&mut self) {
+        self.jobs.shutdown();
     }
 
     pub fn notify(&mut self, status: String) {
@@ -130,6 +163,19 @@ impl Session {
             return;
         }
         self.clipboard = Some(Clipboard::new(paths, cut));
+    }
+
+    pub fn paste(&mut self) -> Result<(), String> {
+        let request = match &self.clipboard {
+            Some(clipboard) => clipboard.request(self.tab.cwd().to_path_buf()),
+            None => return Err("clipboard empty - c copies, x cuts".to_owned()),
+        };
+        self.jobs.start(request);
+        Ok(())
+    }
+
+    pub fn clear_clipboard(&mut self) {
+        self.clipboard = None;
     }
 }
 
