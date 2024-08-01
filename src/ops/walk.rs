@@ -172,3 +172,18 @@ fn discard_partial(dest: &Path, err: impl fmt::Display, ctx: &JobState) -> Resul
     let _ = fs::remove_file(dest);
     Ok(())
 }
+
+// ---- Removing ----
+
+pub fn remove(path: &Path, ctx: &JobState) {
+    let removed = fs::symlink_metadata(path).and_then(|meta| {
+        if meta.is_dir() {
+            fs::remove_dir_all(path)
+        } else {
+            fs::remove_file(path)
+        }
+    });
+    if let Err(err) = removed {
+        ctx.fail(path, err);
+    }
+}

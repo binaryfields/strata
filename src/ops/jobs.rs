@@ -1,3 +1,5 @@
+use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
@@ -15,13 +17,13 @@ pub struct Jobs {
 
 impl Jobs {
     pub fn start(&mut self, request: JobRequest) {
-        let kind = request.kind;
+        let kind = request.kind();
         let item_names = request
-            .sources
+            .sources()
             .iter()
             .map(|src| path::file_name(src))
             .collect();
-        let state = Arc::new(JobState::new(request.sources.len()));
+        let state = Arc::new(JobState::new(request.sources().len()));
         let ctx = Arc::clone(&state);
         let thread = thread::spawn(move || {
             let _ = run(&request, &ctx);
@@ -114,8 +116,11 @@ impl Job {
 }
 
 fn run(request: &JobRequest, ctx: &JobState) -> Result<(), Cancelled> {
-    match request.kind {
-        JobKind::Copy => copy(&request.sources, &request.dest, ctx),
+    match request {
+        JobRequest::Copy { sources, dest } => copy(sources, dest, ctx),
+        JobRequest::Move { sources, dest } => mv(sources, dest, ctx),
+        JobRequest::Trash { sources } => trash(sources, ctx),
+        JobRequest::Delete { sources } => delete(sources, ctx),
     }
 }
 
@@ -138,6 +143,48 @@ fn copy(sources: &[PathBuf], dest: &Path, ctx: &JobState) -> Result<(), Cancelle
     Ok(())
 }
 
+fn mv(sources: &[PathBuf], dest: &Path, ctx: &JobState) -> Result<(), Cancelled> {
+    let mut buf = None;
+    for src in sources {
+        ctx.check_cancelled()?;
+        if let Some(dest) = destination(src, dest, ctx) {
+            let dest = walk::next_available(&dest);
+            match fs::rename(src, &dest) {
+                Ok(()) => {}
+                Err(err) if err.kind() == ErrorKind::CrossesDevices => copy_then_delete(
+                    src,
+                    &dest,
+                    buf.get_or_insert_with(|| vec![0u8; walk::CHUNK_SIZE]),
+                    ctx,
+                )?,
+                Err(err) => ctx.fail(src, err),
+            }
+        }
+        ctx.finish_item();
+    }
+    Ok(())
+}
+
+fn trash(sources: &[PathBuf], ctx: &JobState) -> Result<(), Cancelled> {
+    for src in sources {
+        ctx.check_cancelled()?;
+        if let Err(err) = ::trash::delete(src) {
+            ctx.fail(src, err);
+        }
+        ctx.finish_item();
+    }
+    Ok(())
+}
+
+fn delete(sources: &[PathBuf], ctx: &JobState) -> Result<(), Cancelled> {
+    for src in sources {
+        ctx.check_cancelled()?;
+        walk::remove(src, ctx);
+        ctx.finish_item();
+    }
+    Ok(())
+}
+
 fn destination(src: &Path, dir: &Path, ctx: &JobState) -> Option<PathBuf> {
     let dest = match src.file_name() {
         Some(base) => dir.join(base),
@@ -154,4 +201,22 @@ fn destination(src: &Path, dir: &Path, ctx: &JobState) -> Option<PathBuf> {
         return Some(dest);
     }
     None
+}
+
+fn copy_then_delete(
+    src: &Path,
+    dest: &Path,
+    buf: &mut [u8],
+    ctx: &JobState,
+) -> Result<(), Cancelled> {
+    let bytes = walk::size(src, ctx)?;
+    ctx.add_total_bytes(bytes);
+    let before = ctx.failure_count();
+    walk::copy(src, dest, buf, ctx)?;
+    if ctx.failure_count() == before {
+        walk::remove(src, ctx);
+    } else {
+        ctx.fail(src, "copy incomplete, source kept");
+    }
+    Ok(())
 }

@@ -1,4 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
+use std::ffi::OsString;
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -59,4 +61,23 @@ impl Selection {
     pub fn is_empty(&self) -> bool {
         self.paths.is_empty()
     }
+}
+
+pub struct Targets {
+    pub paths: Vec<PathBuf>,
+    pub scope: Scope,
+}
+
+impl fmt::Display for Targets {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match &self.scope {
+            Scope::Selected => write!(f, "{} selected items", self.paths.len()),
+            Scope::Entry(name) => write!(f, "'{}'", name.to_string_lossy()),
+        }
+    }
+}
+
+pub enum Scope {
+    Selected,
+    Entry(OsString),
 }

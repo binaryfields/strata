@@ -9,4 +9,5 @@ crossterm = "0.27"
 ratatui = "0.26.3"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
+trash = "5"
 whoami = "1"

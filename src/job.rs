@@ -1,27 +1,67 @@
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct JobRequest {
-    pub kind: JobKind,
-    pub sources: Vec<PathBuf>,
-    pub dest: PathBuf,
+pub enum JobRequest {
+    Copy {
+        sources: Vec<PathBuf>,
+        dest: PathBuf,
+    },
+    Move {
+        sources: Vec<PathBuf>,
+        dest: PathBuf,
+    },
+    Trash {
+        sources: Vec<PathBuf>,
+    },
+    Delete {
+        sources: Vec<PathBuf>,
+    },
+}
+
+impl JobRequest {
+    pub fn kind(&self) -> JobKind {
+        match self {
+            JobRequest::Copy { .. } => JobKind::Copy,
+            JobRequest::Move { .. } => JobKind::Move,
+            JobRequest::Trash { .. } => JobKind::Trash,
+            JobRequest::Delete { .. } => JobKind::Delete,
+        }
+    }
+
+    pub fn sources(&self) -> &[PathBuf] {
+        match self {
+            JobRequest::Copy { sources, .. }
+            | JobRequest::Move { sources, .. }
+            | JobRequest::Trash { sources }
+            | JobRequest::Delete { sources } => sources,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JobKind {
     Copy,
+    Move,
+    Trash,
+    Delete,
 }
 
 impl JobKind {
     pub fn label(self) -> &'static str {
         match self {
             JobKind::Copy => "copy",
+            JobKind::Move => "move",
+            JobKind::Trash => "trash",
+            JobKind::Delete => "delete",
         }
     }
 
     pub fn past_tense(self) -> &'static str {
         match self {
             JobKind::Copy => "copied",
+            JobKind::Move => "moved",
+            JobKind::Trash => "trashed",
+            JobKind::Delete => "deleted",
         }
     }
 }

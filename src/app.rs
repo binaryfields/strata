@@ -5,11 +5,12 @@ use std::time::Duration;
 
 use crate::config::Config;
 use crate::files::{is_binary, EntryKind, FileEntry, LinkState};
+use crate::job::JobRequest;
 use crate::key::{Code, Key, Modifiers};
 use crate::ops;
 use crate::session::{SearchOutcome, Session};
 use crate::terminal::{self, TerminalGuard};
-use crate::ui::{Help, Input, InputKind, Pane, Prompt, Screen};
+use crate::ui::{Confirm, Help, Input, InputKind, Pane, Prompt, Screen};
 use crate::{open, ui};
 
 const TICK: Duration = Duration::from_millis(50);
@@ -110,6 +111,7 @@ impl App {
         }
         match (&self.screen.prompt, &self.screen.pane) {
             (Some(Prompt::Input(_)), _) => self.handle_input_key(key),
+            (Some(Prompt::Confirm(_)), _) => self.handle_confirm_key(key),
             (None, Pane::Browse) => self.handle_action_key(key),
             (None, Pane::Help(_)) => self.handle_help_key(),
         }
@@ -123,7 +125,7 @@ impl App {
     fn handle_input_key(&mut self, key: Key) -> Control {
         let input = match &mut self.screen.prompt {
             Some(Prompt::Input(input)) => input,
-            None => return Control::Continue,
+            Some(Prompt::Confirm(_)) | None => return Control::Continue,
         };
         let mods = key.mods;
         let plain = mods == Modifiers::default();
@@ -141,6 +143,14 @@ impl App {
                 self.prompt_changed();
             }
             _ => {}
+        }
+        Control::Continue
+    }
+
+    fn handle_confirm_key(&mut self, key: Key) -> Control {
+        match key.code {
+            Code::Char('y') | Code::Enter => self.confirm(),
+            _ => self.screen.prompt = None,
         }
         Control::Continue
     }
@@ -183,6 +193,8 @@ impl App {
             Code::Char('v') if plain => self.paste(),
             Code::Char('B') if shifted => self.clear_clipboard(),
             Code::Char('o') if plain => return self.open_external(),
+            Code::Char('d') if plain => self.request_trash(),
+            Code::Char('D') if shifted => self.request_delete(),
             Code::Char('r') if plain => self.start_rename(),
             Code::Char('a') if plain => {
                 self.start_input(Input::new(InputKind::Create, String::new()))
@@ -344,7 +356,7 @@ impl App {
     }
 
     fn set_clipboard(&mut self, cut: bool) {
-        let paths = self.session.targets();
+        let paths = self.session.targets().paths;
         self.session.set_clipboard(paths, cut);
     }
 
@@ -357,6 +369,42 @@ impl App {
     fn clear_clipboard(&mut self) {
         self.session.clear_clipboard();
         self.session.notify("clipboard cleared".to_owned());
+    }
+
+    fn request_trash(&mut self) {
+        let targets = self.session.targets();
+        if targets.paths.is_empty() {
+            return;
+        }
+        let question = format!("trash {targets}? y/n");
+        let request = JobRequest::Trash {
+            sources: targets.paths,
+        };
+        if self.session.config().ops.confirm_trash {
+            self.screen.prompt = Some(Prompt::Confirm(Confirm::new(question, request)));
+        } else {
+            self.session.jobs.start(request);
+        }
+    }
+
+    fn request_delete(&mut self) {
+        let targets = self.session.targets();
+        if targets.paths.is_empty() {
+            return;
+        }
+        let question = format!("delete {targets} permanently? y/n");
+        self.screen.prompt = Some(Prompt::Confirm(Confirm::new(
+            question,
+            JobRequest::Delete {
+                sources: targets.paths,
+            },
+        )));
+    }
+
+    fn confirm(&mut self) {
+        if let Some(Prompt::Confirm(confirm)) = self.screen.prompt.take() {
+            self.session.jobs.start(confirm.into_request());
+        }
     }
 
     fn start_rename(&mut self) {
@@ -423,7 +471,7 @@ impl App {
     fn prompt_changed(&mut self) {
         let (kind, text) = match &self.screen.prompt {
             Some(Prompt::Input(input)) => (input.kind().clone(), input.text().to_owned()),
-            None => return,
+            Some(Prompt::Confirm(_)) | None => return,
         };
         self.edit(&kind, &text);
     }
@@ -431,7 +479,7 @@ impl App {
     fn prompt_steer(&mut self, delta: isize) {
         let kind = match &self.screen.prompt {
             Some(Prompt::Input(input)) => input.kind().clone(),
-            None => return,
+            Some(Prompt::Confirm(_)) | None => return,
         };
         self.steer(&kind, delta);
     }

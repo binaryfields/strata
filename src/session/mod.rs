@@ -8,7 +8,7 @@ use crate::ops::Jobs;
 
 pub use clipboard::Clipboard;
 pub use listing::SearchOutcome;
-pub use selection::Selection;
+pub use selection::{Scope, Selection, Targets};
 pub use tab::Tab;
 
 mod clipboard;
@@ -142,12 +142,18 @@ impl Session {
         }
     }
 
-    pub fn targets(&self) -> Vec<PathBuf> {
+    pub fn targets(&self) -> Targets {
         let paths = self.selection.roots();
-        if !paths.is_empty() {
-            return paths;
+        match self.tab.listing().cursor_entry() {
+            Some(entry) if paths.is_empty() => Targets {
+                paths: self.tab.cursor_path().into_iter().collect(),
+                scope: Scope::Entry(entry.name.clone()),
+            },
+            _ => Targets {
+                paths,
+                scope: Scope::Selected,
+            },
         }
-        self.tab.cursor_path().into_iter().collect()
     }
 
     fn prune_selection(&mut self) {
@@ -166,10 +172,14 @@ impl Session {
     }
 
     pub fn paste(&mut self) -> Result<(), String> {
-        let request = match &self.clipboard {
-            Some(clipboard) => clipboard.request(self.tab.cwd().to_path_buf()),
+        let dest = self.tab.cwd().to_path_buf();
+        let (request, cut) = match &self.clipboard {
+            Some(clipboard) => (clipboard.request(dest), clipboard.is_cut()),
             None => return Err("clipboard empty - c copies, x cuts".to_owned()),
         };
+        if cut {
+            self.clipboard = None;
+        }
         self.jobs.start(request);
         Ok(())
     }

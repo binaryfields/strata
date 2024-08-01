@@ -61,6 +61,10 @@ impl JobState {
             });
         }
     }
+
+    pub fn failure_count(&self) -> usize {
+        self.failures.lock().map_or(0, |failures| failures.len())
+    }
 }
 
 #[derive(Debug)]

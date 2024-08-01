@@ -10,7 +10,7 @@ use crate::files::{Body, EntryKind, FileContent, FileEntry, LinkState};
 use crate::ui::marker::{Marker, Markers};
 
 pub use help::Help;
-pub use prompt::{Input, InputKind, Prompt};
+pub use prompt::{Confirm, Input, InputKind, Prompt};
 
 mod help;
 mod marker;
