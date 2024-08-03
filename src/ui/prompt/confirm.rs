@@ -5,19 +5,27 @@ use ratatui::text::Line;
 use ratatui::widgets::Widget;
 
 use crate::job::JobRequest;
+use crate::text::{display_width, truncate_to_width};
 
 pub struct Confirm {
     question: String,
+    ending: &'static str,
     request: JobRequest,
 }
 
 impl Confirm {
-    pub fn new(question: String, request: JobRequest) -> Confirm {
-        Confirm { question, request }
+    pub fn new(question: String, ending: &'static str, request: JobRequest) -> Confirm {
+        Confirm {
+            question,
+            ending,
+            request,
+        }
     }
 
     pub fn render(&self, area: Rect, buf: &mut Buffer) {
-        Line::from(format!(" {}", self.question))
+        let room = (area.width as usize).saturating_sub(display_width(self.ending));
+        let question = truncate_to_width(&format!(" {}", self.question), room);
+        Line::from(format!("{question}{}", self.ending))
             .style(Style::new().fg(Color::Yellow))
             .render(area, buf);
     }

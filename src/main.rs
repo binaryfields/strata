@@ -12,6 +12,7 @@ mod ops;
 mod path;
 mod session;
 mod terminal;
+mod text;
 mod ui;
 
 const USAGE: &str = "usage: strata [<dir>] [--init-config]";

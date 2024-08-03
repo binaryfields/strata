@@ -3,6 +3,7 @@ use std::io::{self, Read};
 use std::path::Path;
 
 use super::PreviewOptions;
+use crate::text::display_width;
 
 const SNIFF_BYTES: usize = 8 * 1024;
 
@@ -29,15 +30,14 @@ fn expand_tabs(line: &str, tab_width: usize) -> String {
     }
     let mut out = String::new();
     let mut col = 0;
-    for c in line.chars() {
-        if c == '\t' {
+    for (i, part) in line.split('\t').enumerate() {
+        if i > 0 {
             let spaces = tab_width - (col % tab_width);
             out.extend(std::iter::repeat_n(' ', spaces));
             col += spaces;
-        } else {
-            out.push(c);
-            col += 1;
         }
+        out.push_str(part);
+        col += display_width(part);
     }
     out
 }

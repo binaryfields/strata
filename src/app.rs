@@ -4,14 +4,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::config::Config;
-use crate::files::{is_binary, EntryKind, FileEntry, LinkState};
+use crate::files::{is_binary, EntryKind, LinkState};
 use crate::job::JobRequest;
 use crate::key::{Code, Key, Modifiers};
+use crate::open;
 use crate::ops;
 use crate::session::{SearchOutcome, Session};
 use crate::terminal::{self, TerminalGuard};
-use crate::ui::{Confirm, Help, Input, InputKind, Pane, Prompt, Screen};
-use crate::{open, ui};
+use crate::ui::{page_rows, Confirm, Help, Input, InputKind, Pane, Prompt, Screen};
 
 const TICK: Duration = Duration::from_millis(50);
 
@@ -24,8 +24,9 @@ pub fn run(cwd: PathBuf, config: Config, notice: Option<String>) -> io::Result<(
     }
     loop {
         app.session.settle();
-        terminal.draw(|frame| ui::draw(frame, &app))?;
-        app.set_page_rows(ui::page_rows(terminal.size()?.height));
+        terminal.draw(|frame| app.screen.draw(frame, &app.session))?;
+        let rows = page_rows(terminal.size()?.height);
+        app.session.tab.listing_mut().set_page_rows(rows);
         let timeout = app.session.busy().then_some(TICK);
         let combo = match terminal::next_key(timeout)? {
             Some(combo) => combo,
@@ -52,14 +53,14 @@ pub fn run(cwd: PathBuf, config: Config, notice: Option<String>) -> io::Result<(
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum Control {
+enum Control {
     Continue,
     OpenEditor(PathBuf),
     OpenExternal(PathBuf),
     Quit,
 }
 
-pub struct App {
+struct App {
     session: Session,
     screen: Screen,
 }
@@ -71,36 +72,6 @@ impl App {
             session,
             screen: Screen::default(),
         })
-    }
-
-    pub fn session(&self) -> &Session {
-        &self.session
-    }
-
-    pub fn screen(&self) -> &Screen {
-        &self.screen
-    }
-
-    pub fn current(&self) -> Option<&FileEntry> {
-        self.session.tab.listing().cursor_entry()
-    }
-
-    pub fn progress_line(&self) -> Option<String> {
-        let progress = self.session.jobs.progress()?;
-        let label = match &progress.item {
-            Some(item) => item.as_str(),
-            None => "measuring",
-        };
-        let mut line = format!(
-            "{} {}/{} \u{b7} {label} \u{b7} esc cancels",
-            progress.kind.label(),
-            progress.position,
-            progress.total
-        );
-        if progress.queued > 0 {
-            line.push_str(&format!(" \u{b7} +{}", progress.queued));
-        }
-        Some(line)
     }
 
     // ---- Input ----
@@ -210,10 +181,6 @@ impl App {
 
     // ---- Navigation ----
 
-    fn set_page_rows(&mut self, rows: usize) {
-        self.session.tab.listing_mut().set_page_rows(rows);
-    }
-
     fn move_to(&mut self, index: usize) {
         self.session.tab.listing_mut().move_to(index);
     }
@@ -232,7 +199,7 @@ impl App {
     }
 
     fn activate(&mut self) -> Control {
-        let kind = match self.current() {
+        let kind = match self.session.tab.listing().cursor_entry() {
             Some(entry) if entry.link != LinkState::Broken => entry.kind,
             _ => return Control::Continue,
         };
@@ -333,7 +300,7 @@ impl App {
     // ---- Files ----
 
     fn toggle_selection(&mut self) {
-        let name = match self.current() {
+        let name = match self.session.tab.listing().cursor_entry() {
             Some(entry) => entry.name.clone(),
             None => return,
         };
@@ -376,12 +343,12 @@ impl App {
         if targets.paths.is_empty() {
             return;
         }
-        let question = format!("trash {targets}? y/n");
+        let question = format!("trash {targets}");
         let request = JobRequest::Trash {
             sources: targets.paths,
         };
         if self.session.config().ops.confirm_trash {
-            self.screen.prompt = Some(Prompt::Confirm(Confirm::new(question, request)));
+            self.screen.prompt = Some(Prompt::Confirm(Confirm::new(question, "? y/n", request)));
         } else {
             self.session.jobs.start(request);
         }
@@ -392,9 +359,10 @@ impl App {
         if targets.paths.is_empty() {
             return;
         }
-        let question = format!("delete {targets} permanently? y/n");
+        let question = format!("delete {targets}");
         self.screen.prompt = Some(Prompt::Confirm(Confirm::new(
             question,
+            " permanently? y/n",
             JobRequest::Delete {
                 sources: targets.paths,
             },
@@ -408,7 +376,7 @@ impl App {
     }
 
     fn start_rename(&mut self) {
-        let name = match self.current() {
+        let name = match self.session.tab.listing().cursor_entry() {
             Some(entry) => entry.name.clone(),
             None => return,
         };
