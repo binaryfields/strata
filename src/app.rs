@@ -4,12 +4,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::config::Config;
+use crate::error::Error;
 use crate::files::{is_binary, EntryKind, LinkState};
 use crate::job::JobRequest;
 use crate::key::{Code, Key, Modifiers};
 use crate::open;
 use crate::ops;
-use crate::session::{SearchOutcome, Session};
+use crate::session::{Session, Status};
 use crate::terminal::{self, TerminalGuard};
 use crate::ui::{page_rows, Confirm, Help, Input, InputKind, Pane, Prompt, Screen};
 
@@ -20,7 +21,7 @@ pub fn run(cwd: PathBuf, config: Config, notice: Option<String>) -> io::Result<(
     let mut terminal = terminal::open()?;
     let mut app = App::new(cwd, config)?;
     if let Some(notice) = notice {
-        app.session.notify(notice);
+        app.session.notify(Status::Error(Error::Other(notice)));
     }
     loop {
         app.session.settle();
@@ -40,9 +41,8 @@ pub fn run(cwd: PathBuf, config: Config, notice: Option<String>) -> io::Result<(
                 app.session.resumed(opened);
             }
             Control::OpenExternal(path) => {
-                if let Err(err) = open::in_desktop(&path) {
-                    app.session.notify(err);
-                }
+                app.session
+                    .report(open::in_desktop(&path).map_err(Error::Other));
             }
             Control::Quit => {
                 app.session.shutdown();
@@ -222,17 +222,13 @@ impl App {
     }
 
     fn go_back(&mut self) {
-        if let Err(message) = self.session.tab.back() {
-            self.session.notify(message);
-        }
+        let result = self.session.tab.back();
+        self.session.report(result);
     }
 
     fn repeat_search(&mut self, step: isize) {
-        match self.session.tab.listing_mut().repeat_search(step) {
-            SearchOutcome::Moved => {}
-            SearchOutcome::NoMatch(pattern) => self.session.notify(format!("no match: {pattern}")),
-            SearchOutcome::NoPattern => {}
-        }
+        let result = self.session.tab.listing_mut().repeat_search(step);
+        self.session.report(result);
     }
 
     fn open_external(&mut self) -> Control {
@@ -251,19 +247,18 @@ impl App {
             Some(path) => path,
             None => return Control::Continue,
         };
-        let status = match is_binary(&path) {
+        let error = match is_binary(&path) {
             Ok(false) => return Control::OpenEditor(path),
-            Ok(true) => "binary - o opens it".to_owned(),
-            Err(err) => err.to_string(),
+            Ok(true) => Error::BinaryFile,
+            Err(err) => Error::Other(err.to_string()),
         };
-        self.session.notify(status);
+        self.session.notify(Status::Error(error));
         Control::Continue
     }
 
     fn enter_dir(&mut self, path: PathBuf, focus: Option<OsString>) {
-        if let Err(message) = self.session.tab.enter(path, focus) {
-            self.session.notify(message);
-        }
+        let result = self.session.tab.enter(path, focus);
+        self.session.report(result);
     }
 
     fn set_filter(&mut self, pattern: &str) {
@@ -275,9 +270,8 @@ impl App {
     }
 
     fn reload(&mut self, focus: Option<OsString>) {
-        if let Err(message) = self.session.tab.reload(focus) {
-            self.session.notify(message);
-        }
+        let result = self.session.tab.reload(focus);
+        self.session.report(result);
     }
 
     // ---- View ----
@@ -328,14 +322,13 @@ impl App {
     }
 
     fn paste(&mut self) {
-        if let Err(message) = self.session.paste() {
-            self.session.notify(message);
-        }
+        let result = self.session.paste();
+        self.session.report(result);
     }
 
     fn clear_clipboard(&mut self) {
         self.session.clear_clipboard();
-        self.session.notify("clipboard cleared".to_owned());
+        self.session.notify(Status::ClipboardCleared);
     }
 
     fn request_trash(&mut self) {
@@ -390,7 +383,7 @@ impl App {
         }
         match ops::rename(self.session.tab.cwd(), from, to) {
             Ok(focus) => self.reload(Some(focus)),
-            Err(message) => self.session.notify(message),
+            Err(error) => self.session.notify(Status::Error(error)),
         }
     }
 
@@ -400,7 +393,7 @@ impl App {
         }
         match ops::create(self.session.tab.cwd(), text) {
             Ok(focus) => self.reload(focus),
-            Err(message) => self.session.notify(message),
+            Err(error) => self.session.notify(Status::Error(error)),
         }
     }
 

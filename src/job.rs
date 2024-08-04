@@ -1,3 +1,4 @@
+use std::fmt;
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,6 +81,32 @@ pub struct JobOutcome {
     pub total: usize,
     pub cancelled: bool,
     pub failures: Vec<JobFailure>,
+}
+
+impl fmt::Display for JobOutcome {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        if self.cancelled && self.done < self.total {
+            write!(
+                f,
+                "cancelled - {} {}/{}",
+                self.kind.past_tense(),
+                self.done,
+                self.total
+            )?;
+        } else {
+            write!(f, "{} {}", self.kind.past_tense(), self.done)?;
+        }
+        if let Some(first) = self.failures.first() {
+            write!(
+                f,
+                " \u{b7} {} failed: {}: {}",
+                self.failures.len(),
+                first.name,
+                first.message
+            )?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug)]

@@ -2,17 +2,22 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::Path;
 
-pub fn rename(dir: &Path, from: &OsStr, to: &str) -> Result<OsString, String> {
+use crate::error::Error;
+
+pub fn rename(dir: &Path, from: &OsStr, to: &str) -> Result<OsString, Error> {
     if fs::symlink_metadata(dir.join(to)).is_ok() {
-        return Err(format!("exists: {to}"));
+        return Err(Error::NameTaken(to.to_owned()));
     }
     match fs::rename(dir.join(from), dir.join(to)) {
         Ok(()) => Ok(to.into()),
-        Err(err) => Err(format!("rename: {err}")),
+        Err(err) => Err(Error::Failed {
+            action: "rename",
+            error: err.to_string(),
+        }),
     }
 }
 
-pub fn create(dir: &Path, text: &str) -> Result<Option<OsString>, String> {
+pub fn create(dir: &Path, text: &str) -> Result<Option<OsString>, Error> {
     let path = dir.join(text);
     let made = if text.ends_with('/') {
         fs::create_dir_all(&path)
@@ -27,6 +32,9 @@ pub fn create(dir: &Path, text: &str) -> Result<Option<OsString>, String> {
             .components()
             .next()
             .map(|component| component.as_os_str().to_os_string())),
-        Err(err) => Err(format!("create: {err}")),
+        Err(err) => Err(Error::Failed {
+            action: "create",
+            error: err.to_string(),
+        }),
     }
 }

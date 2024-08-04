@@ -2,13 +2,8 @@ use std::ffi::OsStr;
 use std::path::Path;
 
 use super::pattern::{matches_filter, matches_search};
+use crate::error::Error;
 use crate::files::{DirSnapshot, FileEntry};
-
-pub enum SearchOutcome {
-    Moved,
-    NoMatch(String),
-    NoPattern,
-}
 
 pub struct Listing {
     snapshot: DirSnapshot,
@@ -147,10 +142,10 @@ impl Listing {
         }
     }
 
-    pub fn repeat_search(&mut self, step: isize) -> SearchOutcome {
+    pub fn repeat_search(&mut self, step: isize) -> Result<(), Error> {
         let pattern = match &self.search {
             Some(pattern) => pattern.clone(),
-            None => return SearchOutcome::NoPattern,
+            None => return Ok(()),
         };
         let len = self.visible.len();
         let mut index = self.cursor;
@@ -158,10 +153,10 @@ impl Listing {
             index = (index as isize + step).rem_euclid(len as isize) as usize;
             if matches_search(&self.snapshot.entries[self.visible[index]].name, &pattern) {
                 self.cursor = index;
-                return SearchOutcome::Moved;
+                return Ok(());
             }
         }
-        SearchOutcome::NoMatch(pattern)
+        Err(Error::NoMatch(pattern))
     }
 
     pub fn clear_search(&mut self) {

@@ -4,6 +4,7 @@ use std::process::ExitCode;
 
 mod app;
 mod config;
+mod error;
 mod files;
 mod job;
 mod key;

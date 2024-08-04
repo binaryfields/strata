@@ -4,6 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::listing::Listing;
+use crate::error::Error;
 use crate::files::{DirSnapshot, FileEntry, ListOptions};
 
 pub struct Tab {
@@ -60,7 +61,7 @@ impl Tab {
         parent.iter().position(|entry| entry.name == name)
     }
 
-    pub fn enter(&mut self, path: PathBuf, focus: Option<OsString>) -> Result<(), String> {
+    pub fn enter(&mut self, path: PathBuf, focus: Option<OsString>) -> Result<(), Error> {
         let leaving = self.listing.cursor_entry().map(|entry| entry.name.clone());
         let snapshot = self.read(&path)?;
         if let Some(name) = leaving {
@@ -79,26 +80,29 @@ impl Tab {
         Ok(())
     }
 
-    pub fn back(&mut self) -> Result<(), String> {
+    pub fn back(&mut self) -> Result<(), Error> {
         match self.prev.clone() {
             Some(prev) => self.enter(prev, None),
             None => Ok(()),
         }
     }
 
-    pub fn reload(&mut self, focus: Option<OsString>) -> Result<(), String> {
+    pub fn reload(&mut self, focus: Option<OsString>) -> Result<(), Error> {
         self.enter(self.cwd().to_path_buf(), focus)
     }
 
-    pub fn set_options(&mut self, options: ListOptions) -> Result<(), String> {
+    pub fn set_options(&mut self, options: ListOptions) -> Result<(), Error> {
         self.options = options;
         self.reload(None)
     }
 
-    fn read(&self, path: &Path) -> Result<DirSnapshot, String> {
+    fn read(&self, path: &Path) -> Result<DirSnapshot, Error> {
         match DirSnapshot::read(path, &self.options) {
             Ok(snapshot) => Ok(snapshot),
-            Err(err) => Err(format!("cannot open {}: {err}", path.display())),
+            Err(err) => Err(Error::CannotOpen {
+                path: path.to_path_buf(),
+                error: err.to_string(),
+            }),
         }
     }
 

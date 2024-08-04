@@ -64,9 +64,12 @@ fn status_line(session: &Session) -> Line<'static> {
     }
     spans.push(Span::raw("  "));
     spans.push(Span::styled(fragment, Style::new().dim()));
-    if let Some(err) = session.status() {
+    if let Some(status) = session.status() {
         spans.push(Span::raw("  "));
-        spans.push(Span::styled(err.to_owned(), Style::new().fg(Color::Red)));
+        spans.push(Span::styled(
+            status.to_string(),
+            Style::new().fg(Color::Red),
+        ));
     }
     Line::from(spans)
 }
