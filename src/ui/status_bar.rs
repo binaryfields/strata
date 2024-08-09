@@ -1,11 +1,15 @@
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
-use ratatui::style::{Color, Style, Stylize};
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
+use crate::files::{EntryKind, FileEntry, Ownership};
 use crate::job::JobProgress;
 use crate::session::Session;
+use crate::text::{display_width, format_size_compact, format_time, truncate_to_width};
+
+const SIZE_WIDTH: usize = 5;
 
 pub struct StatusBar<'a> {
     pub session: &'a Session,
@@ -13,63 +17,100 @@ pub struct StatusBar<'a> {
 
 impl Widget for StatusBar<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        match self.session.jobs.progress() {
-            Some(progress) => {
-                Line::from(format!(" {}", progress_line(&progress))).render(area, buf)
-            }
-            None => status_line(self.session).render(area, buf),
-        }
+        let progress = self.session.jobs.progress();
+        let right = right_spans(self.session, progress.as_ref());
+        let [left_area, right_area] = Layout::horizontal([
+            Constraint::Fill(1),
+            Constraint::Length(spans_width(&right) as u16),
+        ])
+        .areas(area);
+        let (text, style) = left_text(self.session, progress.as_ref());
+        let room = (left_area.width as usize).saturating_sub(1);
+        Span::styled(truncate_to_width(&format!(" {text}"), room), style).render(left_area, buf);
+        Line::from(right).render(right_area, buf);
     }
 }
 
-fn progress_line(progress: &JobProgress) -> String {
-    let label = match &progress.item {
-        Some(item) => item.as_str(),
-        None => "measuring",
-    };
-    let mut line = format!(
-        "{} {}/{} \u{b7} {label} \u{b7} esc cancels",
-        progress.kind.label(),
-        progress.position,
-        progress.total
-    );
-    if progress.queued > 0 {
-        line.push_str(&format!(" \u{b7} +{}", progress.queued));
+fn right_spans(session: &Session, progress: Option<&JobProgress>) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    if let Some(progress) = progress {
+        spans.push(Span::raw(format!("[{}%] ", progress.percent)));
     }
-    line
-}
-
-fn status_line(session: &Session) -> Line<'static> {
-    let listing = session.tab.listing();
-    let len = listing.len();
-    let position = if len == 0 { 0 } else { listing.cursor() + 1 };
-    let mut spans = vec![Span::raw(format!(" {position}/{len}"))];
-    let mut fragment = session.config().sort.by.label().to_owned();
-    if session.config().sort.reverse {
-        fragment.push_str(" rev");
-    }
-    if session.config().ui.show_hidden {
-        fragment.push_str(" +hidden");
-    }
-    if let Some(pattern) = listing.filter() {
-        fragment.push_str(&format!(" \u{b7} f:{pattern}"));
+    if let Some(clipboard) = session.clipboard() {
+        let (verb, color) = if clipboard.is_cut() {
+            ('x', Color::Red)
+        } else {
+            ('c', Color::Cyan)
+        };
+        spans.push(Span::styled(
+            format!("{}{verb}", clipboard.len()),
+            Style::new().fg(color),
+        ));
+        spans.push(Span::raw(" "));
     }
     let selected = session.selection.len();
     if selected > 0 {
-        fragment.push_str(&format!(" \u{b7} {selected} selected"));
-    }
-    if let Some(clipboard) = session.clipboard() {
-        let verb = if clipboard.is_cut() { "cut" } else { "copied" };
-        fragment.push_str(&format!(" \u{b7} {} {verb}", clipboard.len()));
-    }
-    spans.push(Span::raw("  "));
-    spans.push(Span::styled(fragment, Style::new().dim()));
-    if let Some(status) = session.status() {
-        spans.push(Span::raw("  "));
         spans.push(Span::styled(
-            status.to_string(),
-            Style::new().fg(Color::Red),
+            format!(" {selected} "),
+            Style::new().bg(Color::Yellow).fg(Color::Black),
         ));
+        spans.push(Span::raw(" "));
     }
-    Line::from(spans)
+    let listing = session.tab.listing();
+    let position = if listing.len() == 0 {
+        0
+    } else {
+        listing.cursor() + 1
+    };
+    let total = listing.len();
+    spans.push(Span::raw(format!("{position}/{total} ")));
+    spans
+}
+
+fn spans_width(spans: &[Span<'static>]) -> usize {
+    spans.iter().map(|span| display_width(&span.content)).sum()
+}
+
+fn left_text(session: &Session, progress: Option<&JobProgress>) -> (String, Style) {
+    if let Some(status) = session.status() {
+        return (status.to_string(), Style::new().fg(Color::Red));
+    }
+    if let Some(progress) = progress {
+        return (progress.to_string(), Style::new());
+    }
+    match (session.tab.listing().cursor_entry(), session.ownership()) {
+        (Some(entry), Some(ownership)) => (
+            entry_details(entry, ownership),
+            Style::new().fg(Color::White),
+        ),
+        _ => (String::new(), Style::new()),
+    }
+}
+
+fn entry_details(entry: &FileEntry, ownership: &Ownership) -> String {
+    let size = format_size_compact(entry.stat.size);
+    let mtime = entry.stat.mtime.map(format_time).unwrap_or_default();
+    format!(
+        "{} {} {} {size:>SIZE_WIDTH$} {mtime}",
+        format_permissions(entry),
+        ownership.user,
+        ownership.group
+    )
+}
+
+fn format_permissions(entry: &FileEntry) -> String {
+    let kind = match (entry.is_symlink(), entry.stat.kind) {
+        (true, _) => 'l',
+        (false, EntryKind::Dir) => 'd',
+        (false, EntryKind::File) => '-',
+    };
+    let mut out = String::with_capacity(10);
+    out.push(kind);
+    for shift in [6u32, 3, 0] {
+        let bits = (entry.stat.mode >> shift) & 0o7;
+        out.push(if bits & 0o4 != 0 { 'r' } else { '-' });
+        out.push(if bits & 0o2 != 0 { 'w' } else { '-' });
+        out.push(if bits & 0o1 != 0 { 'x' } else { '-' });
+    }
+    out
 }

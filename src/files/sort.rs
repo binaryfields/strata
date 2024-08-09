@@ -30,7 +30,7 @@ impl Sort {
         (bk, b): &(OrderKey, FileEntry),
     ) -> Ordering {
         if self.dirs_first {
-            let rank = |e: &FileEntry| (e.kind != EntryKind::Dir) as u8;
+            let rank = |e: &FileEntry| (e.stat.kind != EntryKind::Dir) as u8;
             let grouped = rank(a).cmp(&rank(b));
             if grouped != Ordering::Equal {
                 return grouped;
@@ -38,8 +38,8 @@ impl Sort {
         }
         let keyed = match self.by {
             SortKey::Name => Ordering::Equal,
-            SortKey::Size => a.size.cmp(&b.size),
-            SortKey::Mtime => a.mtime.cmp(&b.mtime),
+            SortKey::Size => a.stat.size.cmp(&b.stat.size),
+            SortKey::Mtime => a.stat.mtime.cmp(&b.stat.mtime),
             SortKey::Ext => ak.extension.cmp(&bk.extension),
         };
         let keyed = keyed

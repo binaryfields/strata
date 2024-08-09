@@ -50,6 +50,7 @@ impl Jobs {
             position: (done + 1).min(total.max(1)),
             total,
             item: (!state.measuring.load(Relaxed)).then(|| job.current_item().to_owned()),
+            percent: state.percent(),
             queued: self.running.len() - 1,
         })
     }

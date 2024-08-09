@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use self::inspector::Inspector;
 use crate::config::Config;
 use crate::error::Error;
-use crate::files::Preview;
+use crate::files::{Ownership, Preview};
 use crate::ops::Jobs;
 
 pub use clipboard::Clipboard;
@@ -74,6 +74,10 @@ impl Session {
         self.inspector.preview()
     }
 
+    pub fn ownership(&self) -> Option<&Ownership> {
+        self.inspector.ownership()
+    }
+
     pub fn settle(&mut self) {
         for outcome in self.jobs.drain_finished() {
             let _ = self.tab.reload(None);
@@ -119,12 +123,23 @@ impl Session {
     }
 
     fn apply_config(&mut self, next: Config) {
+        let status = if next.ui.show_hidden != self.config.ui.show_hidden {
+            Some(Status::HiddenFiles {
+                shown: next.ui.show_hidden,
+            })
+        } else if next.sort != self.config.sort {
+            Some(Status::sorted(&next.sort))
+        } else {
+            None
+        };
         let relist = next.list_options() != self.config.list_options();
         self.config = next;
         self.inspector.invalidate();
         if relist {
-            let result = self.tab.set_options(self.config.list_options());
-            self.report(result);
+            let _ = self.tab.set_options(self.config.list_options());
+        }
+        if let Some(status) = status {
+            self.notify(status);
         }
     }
 

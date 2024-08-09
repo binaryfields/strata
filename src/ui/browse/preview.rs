@@ -38,6 +38,7 @@ impl Widget for PreviewPane<'_> {
                 cursor: None,
                 highlight: list::CURSOR_HIGHLIGHT,
                 markers: self.markers,
+                details: true,
             }
             .render(body, buf),
             Body::File(content) => render_file(content, body, buf),

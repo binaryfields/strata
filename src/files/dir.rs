@@ -4,7 +4,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{FileEntry, Sort};
+use super::{EntryKind, FileEntry, Sort};
+
+const CHILD_COUNT_LIMIT: usize = 1000;
 
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
@@ -28,12 +30,32 @@ impl DirSnapshot {
             generation: next_generation(),
         })
     }
+
+    pub fn count_children(&mut self, show_hidden: bool) {
+        if self.entries.len() > CHILD_COUNT_LIMIT {
+            return;
+        }
+        for entry in &mut self.entries {
+            if entry.stat.kind == EntryKind::Dir {
+                entry.child_count = count_children(&self.path.join(&entry.name), show_hidden);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ListOptions {
     pub show_hidden: bool,
     pub sort: Sort,
+}
+
+fn count_children(path: &Path, show_hidden: bool) -> Option<u64> {
+    let dir = fs::read_dir(path).ok()?;
+    let count = dir
+        .flatten()
+        .filter(|entry| show_hidden || !is_hidden(&entry.file_name()))
+        .count();
+    Some(count as u64)
 }
 
 fn next_generation() -> u64 {

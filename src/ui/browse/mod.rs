@@ -37,6 +37,7 @@ impl Widget for Browse<'_> {
                 cursor: tab.parent_cursor(),
                 highlight: list::PARENT_HIGHLIGHT,
                 markers,
+                details: false,
             }
             .render(area, buf);
         }
@@ -47,6 +48,7 @@ impl Widget for Browse<'_> {
             cursor: Some(listing.cursor()),
             highlight: list::CURSOR_HIGHLIGHT,
             markers,
+            details: false,
         }
         .render(current_area, buf);
         PreviewPane {

@@ -72,7 +72,28 @@ pub struct JobProgress {
     pub position: usize,
     pub total: usize,
     pub item: Option<String>,
+    pub percent: u8,
     pub queued: usize,
+}
+
+impl fmt::Display for JobProgress {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let label = match &self.item {
+            Some(item) => item.as_str(),
+            None => "measuring",
+        };
+        write!(
+            f,
+            "{} {}/{} \u{b7} {label} \u{b7} esc cancels",
+            self.kind.label(),
+            self.position,
+            self.total
+        )?;
+        if self.queued > 0 {
+            write!(f, " \u{b7} +{}", self.queued)?;
+        }
+        Ok(())
+    }
 }
 
 pub struct JobOutcome {

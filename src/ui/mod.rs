@@ -1,5 +1,6 @@
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Constraint, Flex, Layout, Rect};
+use ratatui::text::Line;
 use ratatui::widgets::Widget;
 use ratatui::Frame;
 
@@ -18,6 +19,9 @@ mod path_bar;
 mod prompt;
 mod status_bar;
 
+const MIN_COLS: u16 = 24;
+const MIN_ROWS: u16 = 4;
+
 #[derive(Default)]
 pub struct Screen {
     pub pane: Pane,
@@ -28,6 +32,10 @@ impl Screen {
     pub fn draw(&self, frame: &mut Frame, session: &Session) {
         let area = frame.size();
         let buf = frame.buffer_mut();
+        if area.width < MIN_COLS || area.height < MIN_ROWS {
+            too_small(area, buf);
+            return;
+        }
         let [top, body, bottom] = frame_rows(area);
         PathBar { session }.render(top, buf);
         match &self.pane {
@@ -47,6 +55,15 @@ pub enum Pane {
     #[default]
     Browse,
     Help(Help),
+}
+
+fn too_small(area: Rect, buf: &mut Buffer) {
+    let [middle] = Layout::vertical([Constraint::Length(1)])
+        .flex(Flex::Center)
+        .areas(area);
+    Line::from("terminal too small")
+        .centered()
+        .render(middle, buf);
 }
 
 fn frame_rows(area: Rect) -> [Rect; 3] {

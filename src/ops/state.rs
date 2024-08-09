@@ -53,6 +53,19 @@ impl JobState {
         self.items_done.fetch_add(1, Relaxed);
     }
 
+    pub fn percent(&self) -> u8 {
+        let bytes_total = self.bytes_total.load(Relaxed);
+        let items_total = self.items_total.load(Relaxed);
+        let ratio = if bytes_total > 0 {
+            self.bytes_done.load(Relaxed) as f64 / bytes_total as f64
+        } else if items_total > 0 {
+            self.items_done.load(Relaxed) as f64 / items_total as f64
+        } else {
+            0.0
+        };
+        (ratio * 100.0).clamp(0.0, 100.0) as u8
+    }
+
     pub fn fail(&self, path: &Path, err: impl fmt::Display) {
         if let Ok(mut list) = self.failures.lock() {
             list.push(JobFailure {

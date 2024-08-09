@@ -11,32 +11,24 @@ const EXECUTE: u32 = 0o111;
 #[derive(Clone, Debug)]
 pub struct FileEntry {
     pub name: OsString,
-    pub kind: EntryKind,
+    pub stat: Stat,
     pub link: LinkState,
-    pub size: u64,
-    pub mtime: Option<SystemTime>,
-    pub mode: u32,
+    pub child_count: Option<u64>,
 }
 
 impl FileEntry {
     pub fn read(entry: &fs::DirEntry) -> Option<FileEntry> {
         let is_symlink = entry.file_type().ok()?.is_symlink();
         let (meta, link) = match is_symlink.then(|| fs::metadata(entry.path())) {
-            None => (entry.metadata().ok(), LinkState::None),
-            Some(Ok(meta)) => (Some(meta), LinkState::Working),
-            Some(Err(_)) => (entry.metadata().ok(), LinkState::Broken),
+            None => (entry.metadata(), LinkState::None),
+            Some(Ok(meta)) => (Ok(meta), LinkState::Working),
+            Some(Err(_)) => (entry.metadata(), LinkState::Broken),
         };
-        let meta = meta.as_ref();
         Some(FileEntry {
             name: entry.file_name(),
-            kind: match meta.is_some_and(fs::Metadata::is_dir) {
-                true => EntryKind::Dir,
-                false => EntryKind::File,
-            },
+            stat: meta.map_or_else(|_| Stat::unknown(), |meta| Stat::new(&meta)),
             link,
-            size: meta.map_or(0, fs::Metadata::len),
-            mtime: meta.and_then(|meta| meta.modified().ok()),
-            mode: meta.map_or(0, mode_bits),
+            child_count: None,
         })
     }
 
@@ -45,7 +37,45 @@ impl FileEntry {
     }
 
     pub fn is_executable(&self) -> bool {
-        self.mode & FILE_TYPE == REGULAR_FILE && self.mode & EXECUTE != 0
+        self.stat.mode & FILE_TYPE == REGULAR_FILE && self.stat.mode & EXECUTE != 0
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Stat {
+    pub kind: EntryKind,
+    pub size: u64,
+    pub mtime: Option<SystemTime>,
+    pub uid: u32,
+    pub gid: u32,
+    pub mode: u32,
+}
+
+impl Stat {
+    fn new(meta: &fs::Metadata) -> Stat {
+        let (mode, uid, gid) = unix_meta(meta);
+        Stat {
+            kind: match meta.is_dir() {
+                true => EntryKind::Dir,
+                false => EntryKind::File,
+            },
+            size: meta.len(),
+            mtime: meta.modified().ok(),
+            uid,
+            gid,
+            mode,
+        }
+    }
+
+    fn unknown() -> Stat {
+        Stat {
+            kind: EntryKind::File,
+            size: 0,
+            mtime: None,
+            uid: 0,
+            gid: 0,
+            mode: 0,
+        }
     }
 }
 
@@ -62,13 +92,39 @@ pub enum LinkState {
     Broken,
 }
 
+pub struct Ownership {
+    pub user: String,
+    pub group: String,
+}
+
+impl Ownership {
+    #[cfg(unix)]
+    pub fn lookup(uid: u32, gid: u32) -> Ownership {
+        let user = uzers::get_user_by_uid(uid)
+            .map(|user| user.name().to_string_lossy().into_owned())
+            .unwrap_or_else(|| uid.to_string());
+        let group = uzers::get_group_by_gid(gid)
+            .map(|group| group.name().to_string_lossy().into_owned())
+            .unwrap_or_else(|| gid.to_string());
+        Ownership { user, group }
+    }
+
+    #[cfg(not(unix))]
+    pub fn lookup(uid: u32, gid: u32) -> Ownership {
+        Ownership {
+            user: uid.to_string(),
+            group: gid.to_string(),
+        }
+    }
+}
+
 #[cfg(unix)]
-fn mode_bits(meta: &fs::Metadata) -> u32 {
-    use std::os::unix::fs::PermissionsExt;
-    meta.permissions().mode()
+fn unix_meta(meta: &fs::Metadata) -> (u32, u32, u32) {
+    use std::os::unix::fs::MetadataExt;
+    (meta.mode(), meta.uid(), meta.gid())
 }
 
 #[cfg(not(unix))]
-fn mode_bits(_meta: &fs::Metadata) -> u32 {
-    0
+fn unix_meta(_meta: &fs::Metadata) -> (u32, u32, u32) {
+    (0, 0, 0)
 }

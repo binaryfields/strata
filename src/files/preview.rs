@@ -38,9 +38,12 @@ pub struct PreviewOptions {
 }
 
 fn read_body(path: &Path, entry: &FileEntry, options: &PreviewOptions) -> Body {
-    match entry.kind {
+    match entry.stat.kind {
         EntryKind::Dir => match DirSnapshot::read(path, &options.list) {
-            Ok(snapshot) => Body::Dir(snapshot),
+            Ok(mut snapshot) => {
+                snapshot.count_children(options.list.show_hidden);
+                Body::Dir(snapshot)
+            }
             Err(err) => Body::Error(err.to_string()),
         },
         EntryKind::File => match FileContent::read(path, options) {

@@ -200,7 +200,7 @@ impl App {
 
     fn activate(&mut self) -> Control {
         let kind = match self.session.tab.listing().cursor_entry() {
-            Some(entry) if entry.link != LinkState::Broken => entry.kind,
+            Some(entry) if entry.link != LinkState::Broken => entry.stat.kind,
             _ => return Control::Continue,
         };
         match kind {
