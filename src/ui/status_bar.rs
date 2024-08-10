@@ -1,6 +1,6 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
@@ -8,6 +8,7 @@ use crate::files::{EntryKind, FileEntry, Ownership};
 use crate::job::JobProgress;
 use crate::session::Session;
 use crate::text::{display_width, format_size_compact, format_time, truncate_to_width};
+use crate::ui::theme;
 
 const SIZE_WIDTH: usize = 5;
 
@@ -38,9 +39,9 @@ fn right_spans(session: &Session, progress: Option<&JobProgress>) -> Vec<Span<'s
     }
     if let Some(clipboard) = session.clipboard() {
         let (verb, color) = if clipboard.is_cut() {
-            ('x', Color::Red)
+            ('x', theme::CLIPBOARD_CUT)
         } else {
-            ('c', Color::Cyan)
+            ('c', theme::CLIPBOARD_COPY)
         };
         spans.push(Span::styled(
             format!("{}{verb}", clipboard.len()),
@@ -52,16 +53,12 @@ fn right_spans(session: &Session, progress: Option<&JobProgress>) -> Vec<Span<'s
     if selected > 0 {
         spans.push(Span::styled(
             format!(" {selected} "),
-            Style::new().bg(Color::Yellow).fg(Color::Black),
+            Style::new().bg(theme::COUNT_BG).fg(theme::COUNT_FG),
         ));
         spans.push(Span::raw(" "));
     }
     let listing = session.tab.listing();
-    let position = if listing.len() == 0 {
-        0
-    } else {
-        listing.cursor() + 1
-    };
+    let position = listing.cursor().map_or(0, |cursor| cursor + 1);
     let total = listing.len();
     spans.push(Span::raw(format!("{position}/{total} ")));
     spans
@@ -73,7 +70,7 @@ fn spans_width(spans: &[Span<'static>]) -> usize {
 
 fn left_text(session: &Session, progress: Option<&JobProgress>) -> (String, Style) {
     if let Some(status) = session.status() {
-        return (status.to_string(), Style::new().fg(Color::Red));
+        return (status.to_string(), Style::new().fg(theme::ERROR));
     }
     if let Some(progress) = progress {
         return (progress.to_string(), Style::new());
@@ -81,7 +78,7 @@ fn left_text(session: &Session, progress: Option<&JobProgress>) -> (String, Styl
     match (session.tab.listing().cursor_entry(), session.ownership()) {
         (Some(entry), Some(ownership)) => (
             entry_details(entry, ownership),
-            Style::new().fg(Color::White),
+            Style::new().fg(theme::DETAIL),
         ),
         _ => (String::new(), Style::new()),
     }

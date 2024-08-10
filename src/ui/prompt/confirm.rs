@@ -1,11 +1,12 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::Style;
 use ratatui::text::Line;
 use ratatui::widgets::Widget;
 
 use crate::job::JobRequest;
 use crate::text::{display_width, truncate_to_width};
+use crate::ui::theme;
 
 pub struct Confirm {
     question: String,
@@ -26,7 +27,7 @@ impl Confirm {
         let room = (area.width as usize).saturating_sub(display_width(self.ending));
         let question = truncate_to_width(&format!(" {}", self.question), room);
         Line::from(format!("{question}{}", self.ending))
-            .style(Style::new().fg(Color::Yellow))
+            .style(Style::new().fg(theme::WARN))
             .render(area, buf);
     }
 

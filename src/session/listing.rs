@@ -2,29 +2,32 @@ use std::ffi::OsStr;
 use std::path::Path;
 
 use super::pattern::{matches_filter, matches_search};
+use super::scroll::scroll_offset;
 use crate::error::Error;
 use crate::files::{DirSnapshot, FileEntry};
 
 pub struct Listing {
     snapshot: DirSnapshot,
     visible: Vec<usize>,
-    cursor: usize,
+    cursor: Option<usize>,
+    offset: usize,
     filter: Option<String>,
     search: Option<String>,
-    page_rows: usize,
 }
 
 impl Listing {
     pub(super) fn new(snapshot: DirSnapshot) -> Listing {
         let len = snapshot.entries.len();
-        Listing {
+        let mut listing = Listing {
             snapshot,
             visible: (0..len).collect(),
-            cursor: 0,
+            cursor: None,
+            offset: 0,
             filter: None,
             search: None,
-            page_rows: 20,
-        }
+        };
+        listing.move_to(0);
+        listing
     }
 
     pub fn path(&self) -> &Path {
@@ -39,7 +42,7 @@ impl Listing {
         &self.snapshot.entries
     }
 
-    pub fn rows(&self) -> &[usize] {
+    pub fn visible(&self) -> &[usize] {
         &self.visible
     }
 
@@ -47,8 +50,12 @@ impl Listing {
         self.visible.len()
     }
 
-    pub fn cursor(&self) -> usize {
+    pub fn cursor(&self) -> Option<usize> {
         self.cursor
+    }
+
+    pub fn offset(&self) -> usize {
+        self.offset
     }
 
     pub fn filter(&self) -> Option<&str> {
@@ -61,17 +68,16 @@ impl Listing {
 
     pub(super) fn enter(&mut self, snapshot: DirSnapshot, focus: Option<&OsStr>) {
         self.filter = None;
-        self.cursor = 0;
+        self.cursor = None;
+        self.offset = 0;
         self.reload(snapshot, focus);
     }
 
     pub(super) fn reload(&mut self, snapshot: DirSnapshot, focus: Option<&OsStr>) {
         self.snapshot = snapshot;
-        let previous = self.cursor;
         self.rebuild();
-        self.cursor = focus
-            .and_then(|name| self.position(name))
-            .unwrap_or_else(|| self.clamped(previous));
+        let target = focus.and_then(|name| self.position(name));
+        self.move_to(target.or(self.cursor).unwrap_or(0));
     }
 
     fn rebuild(&mut self) {
@@ -84,36 +90,31 @@ impl Listing {
         };
     }
 
-    fn clamped(&self, index: usize) -> usize {
-        index.min(self.visible.len().saturating_sub(1))
-    }
-
     pub fn cursor_entry(&self) -> Option<&FileEntry> {
         self.entry_index()
             .and_then(|index| self.snapshot.entries.get(index))
     }
 
     pub fn move_to(&mut self, index: usize) {
-        if self.visible.is_empty() {
-            return;
+        self.cursor = (!self.visible.is_empty()).then(|| index.min(self.visible.len() - 1));
+        if self.cursor.is_none() {
+            self.offset = 0;
         }
-        self.cursor = self.clamped(index);
     }
 
     pub fn move_by(&mut self, delta: isize) {
-        self.move_to(self.cursor.saturating_add_signed(delta));
+        self.move_to(self.cursor.unwrap_or_default().saturating_add_signed(delta));
     }
 
-    pub fn half_page(&self) -> isize {
-        (self.page_rows / 2).max(1) as isize
-    }
-
-    pub fn set_page_rows(&mut self, rows: usize) {
-        self.page_rows = rows.max(1);
+    pub fn follow(&mut self, rows: usize) {
+        self.offset = self.cursor.map_or(0, |cursor| {
+            scroll_offset(self.offset, cursor, self.visible.len(), rows)
+        });
     }
 
     fn entry_index(&self) -> Option<usize> {
-        self.visible.get(self.cursor).copied()
+        self.cursor
+            .and_then(|index| self.visible.get(index).copied())
     }
 
     pub fn set_filter(&mut self, pattern: &str) {
@@ -122,9 +123,8 @@ impl Listing {
             .map(|index| self.snapshot.entries[index].name.clone());
         self.filter = (!pattern.is_empty()).then(|| pattern.to_owned());
         self.rebuild();
-        self.cursor = focus
-            .and_then(|name| self.position(&name))
-            .unwrap_or_default();
+        let target = focus.and_then(|name| self.position(&name));
+        self.move_to(target.unwrap_or(0));
     }
 
     pub fn set_search(&mut self, pattern: &str) {
@@ -133,12 +133,12 @@ impl Listing {
             return;
         }
         self.search = Some(pattern.to_owned());
-        if let Some(index) = self
+        let found = self
             .visible
             .iter()
-            .position(|&i| matches_search(&self.snapshot.entries[i].name, pattern))
-        {
-            self.cursor = index;
+            .position(|&i| matches_search(&self.snapshot.entries[i].name, pattern));
+        if let Some(index) = found {
+            self.move_to(index);
         }
     }
 
@@ -148,11 +148,11 @@ impl Listing {
             None => return Ok(()),
         };
         let len = self.visible.len();
-        let mut index = self.cursor;
+        let mut index = self.cursor.unwrap_or(0);
         for _ in 0..len {
             index = (index as isize + step).rem_euclid(len as isize) as usize;
             if matches_search(&self.snapshot.entries[self.visible[index]].name, &pattern) {
-                self.cursor = index;
+                self.move_to(index);
                 return Ok(());
             }
         }

@@ -1,13 +1,14 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Style, Stylize};
+use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Text};
 use ratatui::widgets::Widget;
 
-use super::list::{self, FileList};
+use super::list::FileList;
 use super::marker::Markers;
 use crate::files::{Body, FileContent, Preview};
 use crate::text::{format_size, truncate_to_width};
+use crate::ui::theme;
 
 pub struct PreviewPane<'a> {
     pub preview: &'a Preview,
@@ -26,7 +27,7 @@ impl Widget for PreviewPane<'_> {
             let label =
                 truncate_to_width(&format!(" -> {}", target.display()), area.width as usize);
             Line::from(label)
-                .style(Style::new().fg(Color::Cyan))
+                .style(Style::new().fg(theme::LINK))
                 .render(header, buf);
         }
         match &self.preview.body {
@@ -36,14 +37,15 @@ impl Widget for PreviewPane<'_> {
                 rows: None,
                 dir: &self.preview.path,
                 cursor: None,
-                highlight: list::CURSOR_HIGHLIGHT,
+                offset: 0,
+                highlight: theme::CURSOR,
                 markers: self.markers,
                 details: true,
             }
             .render(body, buf),
             Body::File(content) => render_file(content, body, buf),
             Body::Error(msg) => Line::from(format!(" {msg}"))
-                .style(Style::new().fg(Color::Red))
+                .style(Style::new().fg(theme::ERROR))
                 .render(body, buf),
         }
     }

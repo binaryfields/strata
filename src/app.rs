@@ -12,7 +12,7 @@ use crate::open;
 use crate::ops;
 use crate::session::{Session, Status};
 use crate::terminal::{self, TerminalGuard};
-use crate::ui::{page_rows, Confirm, Help, Input, InputKind, Pane, Prompt, Screen};
+use crate::ui::{Confirm, Help, Input, InputKind, Pane, Prompt, Screen};
 
 const TICK: Duration = Duration::from_millis(50);
 
@@ -25,9 +25,7 @@ pub fn run(cwd: PathBuf, config: Config, notice: Option<String>) -> io::Result<(
     }
     loop {
         app.session.settle();
-        terminal.draw(|frame| app.screen.draw(frame, &app.session))?;
-        let rows = page_rows(terminal.size()?.height);
-        app.session.tab.listing_mut().set_page_rows(rows);
+        terminal.draw(|frame| app.screen.draw(frame, &mut app.session))?;
         let timeout = app.session.busy().then_some(TICK);
         let combo = match terminal::next_key(timeout)? {
             Some(combo) => combo,
@@ -133,10 +131,10 @@ impl App {
         match key.code {
             Code::Up if plain => self.move_by(-1),
             Code::Down if plain => self.move_by(1),
-            Code::Char('u') if mods.ctrl => self.move_by(-self.session.tab.listing().half_page()),
-            Code::Char('d') if mods.ctrl => self.move_by(self.session.tab.listing().half_page()),
-            Code::PageUp if plain => self.move_by(-self.session.tab.listing().half_page() * 2),
-            Code::PageDown if plain => self.move_by(self.session.tab.listing().half_page() * 2),
+            Code::Char('u') if mods.ctrl => self.move_by(-self.screen.half_page()),
+            Code::Char('d') if mods.ctrl => self.move_by(self.screen.half_page()),
+            Code::PageUp if plain => self.move_by(-self.screen.half_page() * 2),
+            Code::PageDown if plain => self.move_by(self.screen.half_page() * 2),
             Code::Home if plain => self.move_to(0),
             Code::End if plain => self.move_bottom(),
             Code::Left if plain => self.go_parent(),

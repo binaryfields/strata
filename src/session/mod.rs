@@ -8,6 +8,7 @@ use crate::files::{Ownership, Preview};
 use crate::ops::Jobs;
 
 pub use clipboard::Clipboard;
+pub use scroll::scroll_offset;
 pub use selection::{Scope, Selection, Targets};
 pub use status::Status;
 pub use tab::Tab;
@@ -16,6 +17,7 @@ mod clipboard;
 mod inspector;
 mod listing;
 mod pattern;
+mod scroll;
 mod selection;
 mod status;
 mod tab;

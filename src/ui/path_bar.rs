@@ -2,12 +2,13 @@ use std::path::Path;
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
 use crate::session::Session;
 use crate::text::{display_width, truncate_to_width};
+use crate::ui::theme;
 
 const CUT_DIR: &str = "...";
 
@@ -31,9 +32,9 @@ impl Widget for PathBar<'_> {
         let dir = shorten_dir(dir, room.saturating_sub(display_width(&name)));
         Line::from(vec![
             Span::raw(" "),
-            Span::styled(user_host, Style::new().fg(Color::LightGreen)),
+            Span::styled(user_host, Style::new().fg(theme::HOST)),
             Span::raw(":"),
-            Span::styled(dir, Style::new().fg(Color::LightBlue)),
+            Span::styled(dir, Style::new().fg(theme::PATH)),
             Span::raw(name),
         ])
         .render(area, buf);

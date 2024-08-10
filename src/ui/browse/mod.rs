@@ -5,7 +5,10 @@ use ratatui::widgets::Widget;
 use self::list::FileList;
 use self::marker::Markers;
 use self::preview::PreviewPane;
-use crate::session::Session;
+use crate::session::{scroll_offset, Session};
+use crate::ui::theme;
+
+pub use marker::Marker;
 
 mod list;
 mod marker;
@@ -30,12 +33,18 @@ impl Widget for Browse<'_> {
         if let (Some(area), Some(entries), Some(dir)) =
             (parent_area, tab.parent(), tab.cwd().parent())
         {
+            let rows = area.height as usize;
+            let parent_cursor = tab.parent_cursor();
+            let offset = parent_cursor.map_or(0, |parent_cursor| {
+                scroll_offset(0, parent_cursor, entries.len(), rows)
+            });
             FileList {
                 entries,
                 rows: None,
                 dir,
-                cursor: tab.parent_cursor(),
-                highlight: list::PARENT_HIGHLIGHT,
+                cursor: parent_cursor,
+                offset,
+                highlight: theme::PARENT_CURSOR,
                 markers,
                 details: false,
             }
@@ -43,10 +52,11 @@ impl Widget for Browse<'_> {
         }
         FileList {
             entries: listing.entries(),
-            rows: Some(listing.rows()),
+            rows: Some(listing.visible()),
             dir: tab.cwd(),
-            cursor: Some(listing.cursor()),
-            highlight: list::CURSOR_HIGHLIGHT,
+            cursor: listing.cursor(),
+            offset: listing.offset(),
+            highlight: theme::CURSOR,
             markers,
             details: false,
         }
@@ -69,8 +79,4 @@ fn pane_areas(area: Rect, ratio: [u32; 3]) -> (Option<Rect>, Rect, Rect) {
         .split(area);
     let n = panes.len();
     (three.then(|| panes[0]), panes[n - 2], panes[n - 1])
-}
-
-pub fn page_rows(height: u16) -> usize {
-    (height as usize).saturating_sub(2)
 }
