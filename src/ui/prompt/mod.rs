@@ -3,11 +3,22 @@ use std::ffi::OsString;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
+use crate::job::JobRequest;
+use crate::key::Key;
+
 pub use confirm::Confirm;
 pub use input::Input;
 
 mod confirm;
 mod input;
+
+pub enum PromptEvent {
+    Edited(InputKind, String),
+    Moved(InputKind, isize),
+    Submitted(InputKind, String),
+    Cancelled(InputKind),
+    Accepted(JobRequest),
+}
 
 pub enum Prompt {
     Input(Input),
@@ -19,6 +30,16 @@ impl Prompt {
         match self {
             Prompt::Input(input) => input.render(area, buf),
             Prompt::Confirm(confirm) => confirm.render(area, buf),
+        }
+    }
+
+    pub fn key(self, key: Key) -> (Option<Prompt>, Option<PromptEvent>) {
+        match self {
+            Prompt::Input(input) => {
+                let (input, event) = input.key(key);
+                (input.map(Prompt::Input), event)
+            }
+            Prompt::Confirm(confirm) => (None, confirm.key(key)),
         }
     }
 }

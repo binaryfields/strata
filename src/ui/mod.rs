@@ -5,12 +5,15 @@ use ratatui::widgets::Widget;
 use ratatui::Frame;
 
 use self::browse::Browse;
+use self::help::Help;
 use self::path_bar::PathBar;
+use self::prompt::{Confirm, Input, Prompt};
 use self::status_bar::StatusBar;
+use crate::job::JobRequest;
+use crate::key::Key;
 use crate::session::Session;
 
-pub use help::Help;
-pub use prompt::{Confirm, Input, InputKind, Prompt};
+pub use prompt::{InputKind, PromptEvent};
 
 mod browse;
 mod help;
@@ -55,6 +58,28 @@ impl Screen {
 
     pub fn half_page(&self) -> isize {
         (self.rows / 2).max(1) as isize
+    }
+
+    pub fn open_input(&mut self, kind: InputKind, text: String) {
+        self.prompt = Some(Prompt::Input(Input::new(kind, text)));
+    }
+
+    pub fn open_confirm(&mut self, question: String, ending: &'static str, request: JobRequest) {
+        self.prompt = Some(Prompt::Confirm(Confirm::new(question, ending, request)));
+    }
+
+    pub fn prompt_key(&mut self, key: Key) -> Option<PromptEvent> {
+        let (prompt, event) = self.prompt.take()?.key(key);
+        self.prompt = prompt;
+        event
+    }
+
+    pub fn open_help(&mut self) {
+        self.pane = Pane::Help(Help);
+    }
+
+    pub fn close_help(&mut self) {
+        self.pane = Pane::Browse;
     }
 }
 

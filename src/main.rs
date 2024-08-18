@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 mod app;
+mod commands;
 mod config;
 mod error;
 mod files;

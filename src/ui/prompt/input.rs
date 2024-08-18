@@ -4,7 +4,8 @@ use ratatui::style::{Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
-use super::InputKind;
+use super::{InputKind, PromptEvent};
+use crate::key::{Code, Key, Modifiers};
 
 pub struct Input {
     kind: InputKind,
@@ -16,14 +17,6 @@ impl Input {
         Input { kind, text }
     }
 
-    pub fn kind(&self) -> &InputKind {
-        &self.kind
-    }
-
-    pub fn text(&self) -> &str {
-        &self.text
-    }
-
     pub fn render(&self, area: Rect, buf: &mut Buffer) {
         Line::from(vec![
             Span::styled(self.kind.label(), Style::new().dim()),
@@ -33,15 +26,38 @@ impl Input {
         .render(area, buf);
     }
 
-    pub fn pop(&mut self) {
-        self.text.pop();
+    pub fn key(mut self, key: Key) -> (Option<Input>, Option<PromptEvent>) {
+        let plain = key.mods == Modifiers::default();
+        let event = match key.code {
+            Code::Enter => {
+                return (None, Some(PromptEvent::Submitted(self.kind, self.text)));
+            }
+            Code::Esc => return (None, Some(PromptEvent::Cancelled(self.kind))),
+            Code::Up if plain => Some(PromptEvent::Moved(self.kind.clone(), -1)),
+            Code::Down if plain => Some(PromptEvent::Moved(self.kind.clone(), 1)),
+            _ => self.edit(key).then(|| self.edited()),
+        };
+        (Some(self), event)
     }
 
-    pub fn push(&mut self, c: char) {
-        self.text.push(c);
+    fn edit(&mut self, key: Key) -> bool {
+        let Modifiers {
+            ctrl, alt, meta, ..
+        } = key.mods;
+        match key.code {
+            Code::Backspace => {
+                self.text.pop();
+                true
+            }
+            Code::Char(c) if !ctrl && !alt && !meta => {
+                self.text.push(c);
+                true
+            }
+            _ => false,
+        }
     }
 
-    pub fn into_parts(self) -> (InputKind, String) {
-        (self.kind, self.text)
+    fn edited(&self) -> PromptEvent {
+        PromptEvent::Edited(self.kind.clone(), self.text.clone())
     }
 }

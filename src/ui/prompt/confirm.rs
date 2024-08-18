@@ -4,7 +4,9 @@ use ratatui::style::Style;
 use ratatui::text::Line;
 use ratatui::widgets::Widget;
 
+use super::PromptEvent;
 use crate::job::JobRequest;
+use crate::key::{Code, Key};
 use crate::text::{display_width, truncate_to_width};
 use crate::ui::theme;
 
@@ -31,7 +33,8 @@ impl Confirm {
             .render(area, buf);
     }
 
-    pub fn into_request(self) -> JobRequest {
-        self.request
+    pub fn key(self, key: Key) -> Option<PromptEvent> {
+        let accepted = matches!(key.code, Code::Char('y') | Code::Enter);
+        accepted.then_some(PromptEvent::Accepted(self.request))
     }
 }

@@ -1,18 +1,15 @@
-use std::ffi::{OsStr, OsString};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::commands::{self, files, nav, programs, prompt, view, Control, Cx};
 use crate::config::Config;
 use crate::error::Error;
-use crate::files::{is_binary, EntryKind, LinkState};
-use crate::job::JobRequest;
 use crate::key::{Code, Key, Modifiers};
 use crate::open;
-use crate::ops;
 use crate::session::{Session, Status};
 use crate::terminal::{self, TerminalGuard};
-use crate::ui::{Confirm, Help, Input, InputKind, Pane, Prompt, Screen};
+use crate::ui::{Pane, Screen};
 
 const TICK: Duration = Duration::from_millis(50);
 
@@ -26,6 +23,7 @@ pub fn run(cwd: PathBuf, config: Config, notice: Option<String>) -> io::Result<(
     loop {
         app.session.settle();
         terminal.draw(|frame| app.screen.draw(frame, &mut app.session))?;
+
         let timeout = app.session.busy().then_some(TICK);
         let combo = match terminal::next_key(timeout)? {
             Some(combo) => combo,
@@ -33,14 +31,9 @@ pub fn run(cwd: PathBuf, config: Config, notice: Option<String>) -> io::Result<(
         };
         match app.handle_key(combo) {
             Control::Continue => {}
-            Control::OpenEditor(path) => {
-                let configured_editor = app.session.config().open.editor.clone();
-                let opened = open::in_editor(&mut terminal, &path, &configured_editor)?;
-                app.session.resumed(opened);
-            }
-            Control::OpenExternal(path) => {
-                app.session
-                    .report(open::in_desktop(&path).map_err(Error::Other));
+            Control::Suspend(command) => {
+                let result = open::in_foreground(&mut terminal, command)?;
+                app.session.resumed(result);
             }
             Control::Quit => {
                 app.session.shutdown();
@@ -48,14 +41,6 @@ pub fn run(cwd: PathBuf, config: Config, notice: Option<String>) -> io::Result<(
             }
         }
     }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Control {
-    Continue,
-    OpenEditor(PathBuf),
-    OpenExternal(PathBuf),
-    Quit,
 }
 
 struct App {
@@ -72,398 +57,73 @@ impl App {
         })
     }
 
-    // ---- Input ----
-
     fn handle_key(&mut self, key: Key) -> Control {
         if self.screen.prompt.is_none() {
             self.session.clear_status();
         }
         match (&self.screen.prompt, &self.screen.pane) {
-            (Some(Prompt::Input(_)), _) => self.handle_input_key(key),
-            (Some(Prompt::Confirm(_)), _) => self.handle_confirm_key(key),
-            (None, Pane::Browse) => self.handle_action_key(key),
-            (None, Pane::Help(_)) => self.handle_help_key(),
-        }
-    }
-
-    fn handle_help_key(&mut self) -> Control {
-        self.screen.pane = Pane::Browse;
-        Control::Continue
-    }
-
-    fn handle_input_key(&mut self, key: Key) -> Control {
-        let input = match &mut self.screen.prompt {
-            Some(Prompt::Input(input)) => input,
-            Some(Prompt::Confirm(_)) | None => return Control::Continue,
-        };
-        let mods = key.mods;
-        let plain = mods == Modifiers::default();
-        match key.code {
-            Code::Esc => self.cancel_prompt(),
-            Code::Enter => self.submit_prompt(),
-            Code::Up if plain => self.prompt_steer(-1),
-            Code::Down if plain => self.prompt_steer(1),
-            Code::Backspace => {
-                input.pop();
-                self.prompt_changed();
-            }
-            Code::Char(c) if !mods.ctrl && !mods.alt && !mods.meta => {
-                input.push(c);
-                self.prompt_changed();
-            }
-            _ => {}
-        }
-        Control::Continue
-    }
-
-    fn handle_confirm_key(&mut self, key: Key) -> Control {
-        match key.code {
-            Code::Char('y') | Code::Enter => self.confirm(),
-            _ => self.screen.prompt = None,
-        }
-        Control::Continue
-    }
-
-    fn handle_action_key(&mut self, key: Key) -> Control {
-        let mods = key.mods;
-        let plain = mods == Modifiers::default();
-        let shifted = !mods.ctrl && !mods.alt && !mods.meta;
-        match key.code {
-            Code::Up if plain => self.move_by(-1),
-            Code::Down if plain => self.move_by(1),
-            Code::Char('u') if mods.ctrl => self.move_by(-self.screen.half_page()),
-            Code::Char('d') if mods.ctrl => self.move_by(self.screen.half_page()),
-            Code::PageUp if plain => self.move_by(-self.screen.half_page() * 2),
-            Code::PageDown if plain => self.move_by(self.screen.half_page() * 2),
-            Code::Home if plain => self.move_to(0),
-            Code::End if plain => self.move_bottom(),
-            Code::Left if plain => self.go_parent(),
-            Code::Right | Code::Enter if plain => return self.activate(),
-            Code::Char('-') if plain => self.go_back(),
-            Code::Char('~') if shifted => self.go_home(),
-            Code::Char('f') if plain => {
-                self.start_input(Input::new(InputKind::Filter, String::new()))
-            }
-            Code::Char('/') if plain => {
-                self.start_input(Input::new(InputKind::Search, String::new()))
-            }
-            Code::Char('n') if plain => self.repeat_search(1),
-            Code::Char('N') if shifted => self.repeat_search(-1),
-            Code::Char('.') if plain => self.toggle_hidden(),
-            Code::Char('s') if plain => self.cycle_sort(),
-            Code::Char('S') if shifted => self.reverse_sort(),
-            Code::Char('r') if mods.ctrl => self.reload(None),
-            Code::Char(' ') if plain => self.toggle_selection(),
-            Code::Char('a') if mods.ctrl => self.select_all(),
-            Code::Char('i') if plain => self.invert_selection(),
-            Code::Char('u') if plain => self.session.selection.clear(),
-            Code::Char('c') if plain => self.set_clipboard(false),
-            Code::Char('x') if plain => self.set_clipboard(true),
-            Code::Char('v') if plain => self.paste(),
-            Code::Char('B') if shifted => self.clear_clipboard(),
-            Code::Char('o') if plain => return self.open_external(),
-            Code::Char('d') if plain => self.request_trash(),
-            Code::Char('D') if shifted => self.request_delete(),
-            Code::Char('r') if plain => self.start_rename(),
-            Code::Char('a') if plain => {
-                self.start_input(Input::new(InputKind::Create, String::new()))
-            }
-            Code::Char('?') if shifted => self.screen.pane = Pane::Help(Help),
-            Code::Char('q') if plain => return Control::Quit,
-            Code::Char('c') if mods.ctrl => return Control::Quit,
-            Code::Esc if plain => self.cancel(),
-            _ => {}
-        }
-        Control::Continue
-    }
-
-    // ---- Navigation ----
-
-    fn move_to(&mut self, index: usize) {
-        self.session.tab.listing_mut().move_to(index);
-    }
-
-    fn move_bottom(&mut self) {
-        self.session.tab.listing_mut().move_to(usize::MAX);
-    }
-
-    fn go_parent(&mut self) {
-        let parent = match self.session.tab.cwd().parent() {
-            Some(parent) => parent.to_path_buf(),
-            None => return,
-        };
-        let child = self.session.tab.cwd().file_name().map(OsString::from);
-        self.enter_dir(parent, child);
-    }
-
-    fn activate(&mut self) -> Control {
-        let kind = match self.session.tab.listing().cursor_entry() {
-            Some(entry) if entry.link != LinkState::Broken => entry.stat.kind,
-            _ => return Control::Continue,
-        };
-        match kind {
-            EntryKind::Dir => {
-                if let Some(target) = self.session.tab.cursor_path() {
-                    self.enter_dir(target, None);
-                }
-                Control::Continue
-            }
-            EntryKind::File => self.open_file(),
-        }
-    }
-
-    fn go_home(&mut self) {
-        let home = self.session.home().map(Path::to_path_buf);
-        if let Some(home) = home {
-            self.enter_dir(home, None);
-        }
-    }
-
-    fn go_back(&mut self) {
-        let result = self.session.tab.back();
-        self.session.report(result);
-    }
-
-    fn repeat_search(&mut self, step: isize) {
-        let result = self.session.tab.listing_mut().repeat_search(step);
-        self.session.report(result);
-    }
-
-    fn open_external(&mut self) -> Control {
-        match self.session.tab.cursor_path() {
-            Some(path) => Control::OpenExternal(path),
-            None => Control::Continue,
-        }
-    }
-
-    fn move_by(&mut self, delta: isize) {
-        self.session.tab.listing_mut().move_by(delta);
-    }
-
-    fn open_file(&mut self) -> Control {
-        let path = match self.session.tab.cursor_path() {
-            Some(path) => path,
-            None => return Control::Continue,
-        };
-        let error = match is_binary(&path) {
-            Ok(false) => return Control::OpenEditor(path),
-            Ok(true) => Error::BinaryFile,
-            Err(err) => Error::Other(err.to_string()),
-        };
-        self.session.notify(Status::Error(error));
-        Control::Continue
-    }
-
-    fn enter_dir(&mut self, path: PathBuf, focus: Option<OsString>) {
-        let result = self.session.tab.enter(path, focus);
-        self.session.report(result);
-    }
-
-    fn set_filter(&mut self, pattern: &str) {
-        self.session.tab.listing_mut().set_filter(pattern);
-    }
-
-    fn set_search(&mut self, pattern: &str) {
-        self.session.tab.listing_mut().set_search(pattern);
-    }
-
-    fn reload(&mut self, focus: Option<OsString>) {
-        let result = self.session.tab.reload(focus);
-        self.session.report(result);
-    }
-
-    // ---- View ----
-
-    fn toggle_hidden(&mut self) {
-        self.session
-            .update_config(|config| config.ui.show_hidden = !config.ui.show_hidden);
-    }
-
-    fn cycle_sort(&mut self) {
-        self.session
-            .update_config(|config| config.sort.by = config.sort.by.next());
-    }
-
-    fn reverse_sort(&mut self) {
-        self.session
-            .update_config(|config| config.sort.reverse = !config.sort.reverse);
-    }
-
-    // ---- Files ----
-
-    fn toggle_selection(&mut self) {
-        let name = match self.session.tab.listing().cursor_entry() {
-            Some(entry) => entry.name.clone(),
-            None => return,
-        };
-        self.session
-            .selection
-            .toggle(self.session.tab.cwd(), [&name]);
-        self.move_by(1);
-    }
-
-    fn select_all(&mut self) {
-        let names = self.session.tab.listing().visible_names();
-        self.session
-            .selection
-            .insert_all(self.session.tab.cwd(), names);
-    }
-
-    fn invert_selection(&mut self) {
-        let names = self.session.tab.listing().visible_names();
-        self.session.selection.toggle(self.session.tab.cwd(), names);
-    }
-
-    fn set_clipboard(&mut self, cut: bool) {
-        let paths = self.session.targets().paths;
-        self.session.set_clipboard(paths, cut);
-    }
-
-    fn paste(&mut self) {
-        let result = self.session.paste();
-        self.session.report(result);
-    }
-
-    fn clear_clipboard(&mut self) {
-        self.session.clear_clipboard();
-        self.session.notify(Status::ClipboardCleared);
-    }
-
-    fn request_trash(&mut self) {
-        let targets = self.session.targets();
-        if targets.paths.is_empty() {
-            return;
-        }
-        let question = format!("trash {targets}");
-        let request = JobRequest::Trash {
-            sources: targets.paths,
-        };
-        if self.session.config().ops.confirm_trash {
-            self.screen.prompt = Some(Prompt::Confirm(Confirm::new(question, "? y/n", request)));
-        } else {
-            self.session.jobs.start(request);
-        }
-    }
-
-    fn request_delete(&mut self) {
-        let targets = self.session.targets();
-        if targets.paths.is_empty() {
-            return;
-        }
-        let question = format!("delete {targets}");
-        self.screen.prompt = Some(Prompt::Confirm(Confirm::new(
-            question,
-            " permanently? y/n",
-            JobRequest::Delete {
-                sources: targets.paths,
+            (Some(_), _) => self.run(|cx| prompt::key(cx, key)),
+            (None, Pane::Help(_)) => self.run(commands::close_help),
+            (None, Pane::Browse) => match resolve_key(key) {
+                Some(command) => self.run(command),
+                None => Control::Continue,
             },
-        )));
-    }
-
-    fn confirm(&mut self) {
-        if let Some(Prompt::Confirm(confirm)) = self.screen.prompt.take() {
-            self.session.jobs.start(confirm.into_request());
         }
     }
 
-    fn start_rename(&mut self) {
-        let name = match self.session.tab.listing().cursor_entry() {
-            Some(entry) => entry.name.clone(),
-            None => return,
-        };
-        let text = name.to_string_lossy().into_owned();
-        self.screen.prompt = Some(Prompt::Input(Input::new(InputKind::Rename(name), text)));
+    fn run(&mut self, command: impl FnOnce(&mut Cx) -> Result<(), Error>) -> Control {
+        let mut cx = Cx::new(&mut self.session, &mut self.screen);
+        let result = command(&mut cx);
+        cx.session.report(result);
+        cx.control
     }
+}
 
-    fn commit_rename(&mut self, from: &OsStr, to: &str) {
-        if to.is_empty() || to == from.to_string_lossy() {
-            return;
-        }
-        match ops::rename(self.session.tab.cwd(), from, to) {
-            Ok(focus) => self.reload(Some(focus)),
-            Err(error) => self.session.notify(Status::Error(error)),
-        }
-    }
+type Action = fn(&mut Cx) -> Result<(), Error>;
 
-    fn commit_create(&mut self, text: &str) {
-        if text.is_empty() {
-            return;
-        }
-        match ops::create(self.session.tab.cwd(), text) {
-            Ok(focus) => self.reload(focus),
-            Err(error) => self.session.notify(Status::Error(error)),
-        }
-    }
-
-    // ---- Prompts ----
-
-    fn start_input(&mut self, input: Input) {
-        self.screen.prompt = Some(Prompt::Input(input));
-    }
-
-    fn cancel(&mut self) {
-        if self.session.busy() {
-            self.session.jobs.cancel_all();
-        } else if self.session.tab.listing().filter().is_some() {
-            self.set_filter("");
-        } else if self.session.tab.listing().search().is_some() {
-            self.session.tab.listing_mut().clear_search();
-        } else if !self.session.selection.is_empty() {
-            self.session.selection.clear();
-        }
-    }
-
-    fn submit_prompt(&mut self) {
-        if let Some(Prompt::Input(input)) = self.screen.prompt.take() {
-            let (kind, text) = input.into_parts();
-            self.submit(kind, text);
-        }
-    }
-
-    fn cancel_prompt(&mut self) {
-        if let Some(Prompt::Input(input)) = self.screen.prompt.take() {
-            let (kind, _) = input.into_parts();
-            self.edit(&kind, "");
-        }
-    }
-
-    fn prompt_changed(&mut self) {
-        let (kind, text) = match &self.screen.prompt {
-            Some(Prompt::Input(input)) => (input.kind().clone(), input.text().to_owned()),
-            Some(Prompt::Confirm(_)) | None => return,
-        };
-        self.edit(&kind, &text);
-    }
-
-    fn prompt_steer(&mut self, delta: isize) {
-        let kind = match &self.screen.prompt {
-            Some(Prompt::Input(input)) => input.kind().clone(),
-            Some(Prompt::Confirm(_)) | None => return,
-        };
-        self.steer(&kind, delta);
-    }
-
-    fn submit(&mut self, kind: InputKind, text: String) {
-        match kind {
-            InputKind::Filter | InputKind::Search if text.is_empty() => self.edit(&kind, ""),
-            InputKind::Filter | InputKind::Search => {}
-            InputKind::Rename(from) => self.commit_rename(&from, &text),
-            InputKind::Create => self.commit_create(&text),
-        }
-    }
-
-    fn edit(&mut self, kind: &InputKind, text: &str) {
-        match kind {
-            InputKind::Filter => self.set_filter(text),
-            InputKind::Search => self.set_search(text),
-            InputKind::Rename(_) | InputKind::Create => {}
-        }
-    }
-
-    fn steer(&mut self, kind: &InputKind, delta: isize) {
-        match kind {
-            InputKind::Filter | InputKind::Search => self.move_by(delta),
-            InputKind::Rename(_) | InputKind::Create => {}
-        }
-    }
+fn resolve_key(key: Key) -> Option<Action> {
+    let mods = key.mods;
+    let plain = mods == Modifiers::default();
+    let shifted = !mods.ctrl && !mods.alt && !mods.meta;
+    let command: Action = match key.code {
+        Code::Up if plain => |cx| nav::move_by(cx, -1),
+        Code::Down if plain => |cx| nav::move_by(cx, 1),
+        Code::Char('u') if mods.ctrl => |cx| nav::move_halves(cx, -1),
+        Code::Char('d') if mods.ctrl => |cx| nav::move_halves(cx, 1),
+        Code::PageUp if plain => |cx| nav::move_halves(cx, -2),
+        Code::PageDown if plain => |cx| nav::move_halves(cx, 2),
+        Code::Home if plain => nav::top,
+        Code::End if plain => nav::bottom,
+        Code::Left if plain => nav::parent,
+        Code::Right | Code::Enter if plain => nav::activate,
+        Code::Char('-') if plain => nav::back,
+        Code::Char('~') if shifted => nav::home,
+        Code::Char('f') if plain => nav::filter,
+        Code::Char('/') if plain => nav::search,
+        Code::Char('n') if plain => |cx| nav::repeat_search(cx, 1),
+        Code::Char('N') if shifted => |cx| nav::repeat_search(cx, -1),
+        Code::Char('.') if plain => view::toggle_hidden,
+        Code::Char('s') if plain => view::cycle_sort,
+        Code::Char('S') if shifted => view::reverse_sort,
+        Code::Char('r') if mods.ctrl => nav::refresh,
+        Code::Char(' ') if plain => files::toggle_selection,
+        Code::Char('a') if mods.ctrl => files::select_all,
+        Code::Char('i') if plain => files::invert_selection,
+        Code::Char('u') if plain => files::clear_selection,
+        Code::Char('c') if plain => files::copy,
+        Code::Char('x') if plain => files::cut,
+        Code::Char('v') if plain => files::paste,
+        Code::Char('B') if shifted => files::clear_clipboard,
+        Code::Char('o') if plain => programs::open_external,
+        Code::Char('d') if plain => files::trash,
+        Code::Char('D') if shifted => files::delete,
+        Code::Char('r') if plain => files::rename,
+        Code::Char('a') if plain => files::create,
+        Code::Char('?') if shifted => commands::help,
+        Code::Char('q') if plain => commands::quit,
+        Code::Char('c') if mods.ctrl => commands::quit,
+        Code::Esc if plain => commands::cancel,
+        _ => return None,
+    };
+    Some(command)
 }

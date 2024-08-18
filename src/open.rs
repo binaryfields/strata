@@ -4,20 +4,11 @@ use std::process::{Command, Stdio};
 
 use crate::terminal::{self, Term};
 
-pub fn in_editor(
-    terminal: &mut Term,
-    path: &Path,
-    configured_editor: &str,
-) -> io::Result<Result<(), String>> {
+pub fn editor(path: &Path, configured_editor: &str) -> Command {
     let (program, args) = editor_command(configured_editor);
-    let result = terminal::with_suspended(terminal, || {
-        Command::new(&program).args(&args).arg(path).status()
-    })?;
-    Ok(match result {
-        Ok(status) if status.success() => Ok(()),
-        Ok(status) => Err(format!("{program} exited with {status}")),
-        Err(err) => Err(format!("cannot run {program}: {err}")),
-    })
+    let mut command = Command::new(program);
+    command.args(args).arg(path);
+    command
 }
 
 fn editor_command(configured_editor: &str) -> (String, Vec<String>) {
@@ -32,6 +23,16 @@ fn editor_command(configured_editor: &str) -> (String, Vec<String>) {
         }
     }
     ("vi".to_owned(), Vec::new())
+}
+
+pub fn in_foreground(terminal: &mut Term, mut command: Command) -> io::Result<Result<(), String>> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    let result = terminal::with_suspended(terminal, || command.status())?;
+    Ok(match result {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(format!("{program} exited with {status}")),
+        Err(err) => Err(format!("cannot run {program}: {err}")),
+    })
 }
 
 pub fn in_desktop(path: &Path) -> Result<(), String> {

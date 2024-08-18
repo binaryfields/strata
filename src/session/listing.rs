@@ -159,10 +159,6 @@ impl Listing {
         Err(Error::NoMatch(pattern))
     }
 
-    pub fn clear_search(&mut self) {
-        self.search = None;
-    }
-
     pub fn visible_names(&self) -> impl Iterator<Item = &OsStr> {
         self.visible
             .iter()
