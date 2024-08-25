@@ -27,14 +27,14 @@ impl Input {
     }
 
     pub fn key(mut self, key: Key) -> (Option<Input>, Option<PromptEvent>) {
-        let plain = key.mods == Modifiers::default();
-        let event = match key.code {
-            Code::Enter => {
+        let Modifiers { ctrl, alt, .. } = key.mods;
+        let event = match (ctrl, alt, key.code) {
+            (false, false, Code::Enter) => {
                 return (None, Some(PromptEvent::Submitted(self.kind, self.text)));
             }
-            Code::Esc => return (None, Some(PromptEvent::Cancelled(self.kind))),
-            Code::Up if plain => Some(PromptEvent::Moved(self.kind.clone(), -1)),
-            Code::Down if plain => Some(PromptEvent::Moved(self.kind.clone(), 1)),
+            (false, false, Code::Esc) => return (None, Some(PromptEvent::Cancelled(self.kind))),
+            (false, false, Code::Up) => Some(PromptEvent::Moved(self.kind.clone(), -1)),
+            (false, false, Code::Down) => Some(PromptEvent::Moved(self.kind.clone(), 1)),
             _ => self.edit(key).then(|| self.edited()),
         };
         (Some(self), event)
@@ -44,12 +44,12 @@ impl Input {
         let Modifiers {
             ctrl, alt, meta, ..
         } = key.mods;
-        match key.code {
-            Code::Backspace => {
+        match (ctrl, alt, key.code) {
+            (false, false, Code::Backspace) => {
                 self.text.pop();
                 true
             }
-            Code::Char(c) if !ctrl && !alt && !meta => {
+            (false, false, Code::Char(c)) if !meta => {
                 self.text.push(c);
                 true
             }

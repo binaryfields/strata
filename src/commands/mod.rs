@@ -1,14 +1,20 @@
 use std::process::Command;
 
 use crate::error::Error;
+use crate::key::{Code, Key, Modifiers};
 use crate::session::Session;
 use crate::ui::Screen;
 
-pub mod files;
-pub mod nav;
-pub mod programs;
+pub use keymap::Keymap;
+
 pub mod prompt;
-pub mod view;
+
+mod files;
+mod keymap;
+mod nav;
+mod programs;
+mod registry;
+mod view;
 
 #[derive(Debug)]
 pub enum Control {
@@ -20,14 +26,16 @@ pub enum Control {
 pub struct Cx<'a> {
     pub session: &'a mut Session,
     pub screen: &'a mut Screen,
+    pub keymap: &'a Keymap,
     pub control: Control,
 }
 
 impl<'a> Cx<'a> {
-    pub fn new(session: &'a mut Session, screen: &'a mut Screen) -> Cx<'a> {
+    pub fn new(session: &'a mut Session, screen: &'a mut Screen, keymap: &'a Keymap) -> Cx<'a> {
         Cx {
             session,
             screen,
+            keymap,
             control: Control::Continue,
         }
     }
@@ -48,12 +56,20 @@ pub fn cancel(cx: &mut Cx) -> Result<(), Error> {
 }
 
 pub fn help(cx: &mut Cx) -> Result<(), Error> {
-    cx.screen.open_help();
+    let rows = cx.keymap.help_rows();
+    cx.screen.open_help(rows);
     Ok(())
 }
 
-pub fn close_help(cx: &mut Cx) -> Result<(), Error> {
-    cx.screen.close_help();
+pub fn help_key(cx: &mut Cx, key: Key) -> Result<(), Error> {
+    let plain = key.mods == Modifiers::default();
+    match key.code {
+        Code::Up if plain => cx.screen.scroll_help(-1),
+        Code::Down if plain => cx.screen.scroll_help(1),
+        Code::PageUp if plain => cx.screen.page_help(-1),
+        Code::PageDown if plain => cx.screen.page_help(1),
+        _ => cx.screen.close_help(),
+    }
     Ok(())
 }
 

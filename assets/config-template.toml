@@ -18,5 +18,41 @@ confirm_trash = true
 [open]
 editor = ""
 
-# [keys] arrives with the remapping phase; until then bindings are the
-# hardcoded defaults.
+[keys]
+# Format: space separated combo lists ("right enter"); "" unbinds
+# Combos: ctrl/alt/shift/cmd + <key>
+# move-up = "up"
+# move-down = "down"
+# half-up = "ctrl+u"
+# half-down = "ctrl+d"
+# page-up = "pageup"
+# page-down = "pagedown"
+# top = "home"
+# bottom = "end"
+# parent = "left"
+# activate = "right enter"
+# back = "-"
+# home = "~"
+# filter = "f"
+# search = "/"
+# search-next = "n"
+# search-prev = "N"
+# toggle-hidden = "."
+# cycle-sort = "s"
+# reverse-sort = "S"
+# refresh = "ctrl+r"
+# toggle-selection = "space"
+# select-all = "ctrl+a"
+# invert-selection = "i"
+# clear-selection = "u"
+# copy = "c"
+# cut = "x"
+# paste = "v"
+# clear-clipboard = "B"
+# open-external = "o"
+# trash = "d"
+# delete = "D"
+# rename = "r"
+# create = "a"
+# help = "?"
+# quit = "q ctrl+c"

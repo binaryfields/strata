@@ -2,6 +2,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use crate::commands::Keymap;
+use crate::config::Config;
+
 mod app;
 mod commands;
 mod config;
@@ -40,15 +43,24 @@ fn dispatch(args: &[String]) -> Result<(), String> {
 }
 
 fn run_tui(dir: Option<&str>) -> Result<(), String> {
-    let (config, notice) = match config::load(&config::path()) {
-        Ok(config) => (config, None),
+    let (config, keymap, notice) = match load_config() {
+        Ok((config, keymap)) => (config, keymap, None),
         Err(err) => (
-            config::Config::default(),
+            Config::default(),
+            Keymap::default(),
             Some(format!("config: {err} - using defaults")),
         ),
     };
     let cwd = start_dir(dir)?;
-    app::run(cwd, config, notice).map_err(|err| err.to_string())
+    app::run(cwd, config, keymap, notice).map_err(|err| err.to_string())
+}
+
+fn load_config() -> Result<(Config, Keymap), String> {
+    let config = config::load(&config::path())?;
+    let mut keymap = Keymap::default();
+    keymap.merge(&config.keys)?;
+    config.validate()?;
+    Ok((config, keymap))
 }
 
 fn start_dir(dir: Option<&str>) -> Result<PathBuf, String> {

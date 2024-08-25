@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -15,10 +16,11 @@ pub struct Config {
     pub preview: PreviewConfig,
     pub ops: Ops,
     pub open: Open,
+    pub keys: BTreeMap<String, String>,
 }
 
 impl Config {
-    fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), String> {
         if self.ui.ratio.iter().any(|&r| r < 1) {
             return Err("ui.ratio entries must be >= 1".into());
         }
@@ -117,7 +119,5 @@ pub fn load(path: &Path) -> Result<Config, String> {
 }
 
 pub fn parse(text: &str) -> Result<Config, String> {
-    let config: Config = toml::from_str(text).map_err(|e| e.message().to_owned())?;
-    config.validate()?;
-    Ok(config)
+    toml::from_str(text).map_err(|e| e.message().to_owned())
 }

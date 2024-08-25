@@ -6,7 +6,7 @@ use ratatui::widgets::Widget;
 
 use super::PromptEvent;
 use crate::job::JobRequest;
-use crate::key::{Code, Key};
+use crate::key::{Code, Key, Modifiers};
 use crate::text::{display_width, truncate_to_width};
 use crate::ui::theme;
 
@@ -34,7 +34,8 @@ impl Confirm {
     }
 
     pub fn key(self, key: Key) -> Option<PromptEvent> {
-        let accepted = matches!(key.code, Code::Char('y') | Code::Enter);
+        let plain = key.mods == Modifiers::default();
+        let accepted = plain && matches!(key.code, Code::Char('y') | Code::Enter);
         accepted.then_some(PromptEvent::Accepted(self.request))
     }
 }

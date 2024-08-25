@@ -27,8 +27,8 @@ const MIN_ROWS: u16 = 4;
 
 #[derive(Default)]
 pub struct Screen {
-    pub pane: Pane,
-    pub prompt: Option<Prompt>,
+    pane: Pane,
+    prompt: Option<Prompt>,
     rows: usize,
 }
 
@@ -45,7 +45,7 @@ impl Screen {
         session.tab.listing_mut().follow(self.rows);
         let session = &*session;
         PathBar { session }.render(top, buf);
-        match &self.pane {
+        match &mut self.pane {
             Pane::Browse => Browse { session }.render(body, buf),
             Pane::Help(help) => help.render(body, buf),
         }
@@ -54,6 +54,18 @@ impl Screen {
             None => StatusBar { session }.render(bottom, buf),
         }
         mask_controls(buf);
+    }
+
+    pub fn layer(&self) -> Layer {
+        match (&self.prompt, &self.pane) {
+            (Some(_), _) => Layer::Prompt,
+            (None, Pane::Browse) => Layer::Browse,
+            (None, Pane::Help(_)) => Layer::Help,
+        }
+    }
+
+    pub fn has_prompt(&self) -> bool {
+        self.prompt.is_some()
     }
 
     pub fn half_page(&self) -> isize {
@@ -74,20 +86,39 @@ impl Screen {
         event
     }
 
-    pub fn open_help(&mut self) {
-        self.pane = Pane::Help(Help);
+    pub fn open_help(&mut self, rows: Vec<(String, String)>) {
+        self.pane = Pane::Help(Help::new(rows));
     }
 
     pub fn close_help(&mut self) {
         self.pane = Pane::Browse;
     }
+
+    pub fn scroll_help(&mut self, delta: isize) {
+        if let Pane::Help(help) = &mut self.pane {
+            help.scroll_by(delta);
+        }
+    }
+
+    pub fn page_help(&mut self, pages: isize) {
+        if let Pane::Help(help) = &mut self.pane {
+            help.page_by(pages);
+        }
+    }
 }
 
 #[derive(Default)]
-pub enum Pane {
+enum Pane {
     #[default]
     Browse,
     Help(Help),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    Browse,
+    Help,
+    Prompt,
 }
 
 fn too_small(area: Rect, buf: &mut Buffer) {
