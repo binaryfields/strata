@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 
 use crate::job::JobRequest;
 use crate::key::Key;
@@ -26,10 +26,16 @@ pub enum Prompt {
 }
 
 impl Prompt {
-    pub fn render(&self, area: Rect, buf: &mut Buffer) {
+    pub fn render(&self, area: Rect, buf: &mut Buffer) -> Option<Position> {
         match self {
-            Prompt::Input(input) => input.render(area, buf),
-            Prompt::Confirm(confirm) => confirm.render(area, buf),
+            Prompt::Input(input) => {
+                input.render(area, buf);
+                input.cursor(area)
+            }
+            Prompt::Confirm(confirm) => {
+                confirm.render(area, buf);
+                None
+            }
         }
     }
 
@@ -40,6 +46,13 @@ impl Prompt {
                 (input.map(Prompt::Input), event)
             }
             Prompt::Confirm(confirm) => (None, confirm.key(key)),
+        }
+    }
+
+    pub fn paste(&mut self, text: &str) -> Option<PromptEvent> {
+        match self {
+            Prompt::Input(input) => input.paste(text),
+            Prompt::Confirm(_) => None,
         }
     }
 }

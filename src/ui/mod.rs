@@ -49,11 +49,17 @@ impl Screen {
             Pane::Browse => Browse { session }.render(body, buf),
             Pane::Help(help) => help.render(body, buf),
         }
-        match &self.prompt {
+        let caret = match &self.prompt {
             Some(prompt) => prompt.render(bottom, buf),
-            None => StatusBar { session }.render(bottom, buf),
-        }
+            None => {
+                StatusBar { session }.render(bottom, buf);
+                None
+            }
+        };
         mask_controls(buf);
+        if let Some(caret) = caret {
+            frame.set_cursor(caret.x, caret.y);
+        }
     }
 
     pub fn layer(&self) -> Layer {
@@ -84,6 +90,13 @@ impl Screen {
         let (prompt, event) = self.prompt.take()?.key(key);
         self.prompt = prompt;
         event
+    }
+
+    pub fn paste(&mut self, text: &str) -> Option<PromptEvent> {
+        match &mut self.prompt {
+            Some(prompt) => prompt.paste(text),
+            None => None,
+        }
     }
 
     pub fn open_help(&mut self, rows: Vec<(String, String)>) {

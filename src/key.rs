@@ -152,3 +152,9 @@ fn parse_code(part: &str) -> Result<Code, String> {
         _ => Err(format!("unknown key {part:?}")),
     }
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    Key(Key),
+    Paste(String),
+}

@@ -11,6 +11,13 @@ pub fn key(cx: &mut Cx, key: Key) -> Result<(), Error> {
     }
 }
 
+pub fn paste(cx: &mut Cx, text: &str) -> Result<(), Error> {
+    match cx.screen.paste(text) {
+        Some(event) => react(cx, event),
+        None => Ok(()),
+    }
+}
+
 fn react(cx: &mut Cx, event: PromptEvent) -> Result<(), Error> {
     match event {
         PromptEvent::Edited(kind, text) => update(cx.session, &kind, &text),

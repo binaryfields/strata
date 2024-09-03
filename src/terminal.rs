@@ -2,7 +2,10 @@ use std::io;
 use std::panic;
 use std::time::Duration;
 
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    self, DisableBracketedPaste, EnableBracketedPaste, Event as TermEvent, KeyCode, KeyEvent,
+    KeyEventKind, KeyModifiers,
+};
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
 };
@@ -10,7 +13,7 @@ use crossterm::{cursor, execute};
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 
-use crate::key::{Code, Key, Modifiers};
+use crate::key::{Code, Event, Key, Modifiers};
 
 pub struct TerminalGuard;
 
@@ -38,14 +41,15 @@ pub fn open() -> io::Result<Term> {
     Terminal::new(CrosstermBackend::new(io::stdout()))
 }
 
-pub fn next_key(timeout: Option<Duration>) -> io::Result<Option<Key>> {
+pub fn next_event(timeout: Option<Duration>) -> io::Result<Option<Event>> {
     if let Some(timeout) = timeout {
         if !event::poll(timeout)? {
             return Ok(None);
         }
     }
     match event::read()? {
-        Event::Key(event) => Ok(key_from_event(event)),
+        TermEvent::Key(event) => Ok(key_from_event(event).map(Event::Key)),
+        TermEvent::Paste(text) => Ok(Some(Event::Paste(text))),
         _ => Ok(None),
     }
 }
@@ -94,11 +98,16 @@ pub fn with_suspended<T>(terminal: &mut Term, body: impl FnOnce() -> T) -> io::R
 
 pub fn restore() {
     let _ = disable_raw_mode();
-    let _ = execute!(io::stdout(), LeaveAlternateScreen, cursor::Show);
+    let _ = execute!(
+        io::stdout(),
+        DisableBracketedPaste,
+        LeaveAlternateScreen,
+        cursor::Show
+    );
 }
 
 fn setup() -> io::Result<()> {
     enable_raw_mode()?;
-    execute!(io::stdout(), EnterAlternateScreen)?;
+    execute!(io::stdout(), EnterAlternateScreen, EnableBracketedPaste)?;
     Ok(())
 }

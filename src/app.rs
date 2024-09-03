@@ -5,7 +5,7 @@ use std::time::Duration;
 use crate::commands::{self, prompt, Control, Cx, Keymap};
 use crate::config::Config;
 use crate::error::Error;
-use crate::key::Key;
+use crate::key::{Event, Key};
 use crate::open;
 use crate::session::{Session, Status};
 use crate::terminal::{self, TerminalGuard};
@@ -25,11 +25,11 @@ pub fn run(cwd: PathBuf, config: Config, keymap: Keymap, notice: Option<String>)
         terminal.draw(|frame| app.screen.draw(frame, &mut app.session))?;
 
         let timeout = app.session.busy().then_some(TICK);
-        let combo = match terminal::next_key(timeout)? {
-            Some(combo) => combo,
+        let event = match terminal::next_event(timeout)? {
+            Some(event) => event,
             None => continue,
         };
-        match app.handle_key(combo) {
+        match app.handle_event(event) {
             Control::Continue => {}
             Control::Suspend(command) => {
                 let result = open::in_foreground(&mut terminal, command)?;
@@ -59,11 +59,14 @@ impl App {
         })
     }
 
-    fn handle_key(&mut self, key: Key) -> Control {
+    fn handle_event(&mut self, event: Event) -> Control {
         if !self.screen.has_prompt() {
             self.session.clear_status();
         }
-        self.resolve(key)
+        match event {
+            Event::Key(key) => self.resolve(key),
+            Event::Paste(text) => self.run(|cx| prompt::paste(cx, &text)),
+        }
     }
 
     fn resolve(&mut self, key: Key) -> Control {
