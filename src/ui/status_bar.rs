@@ -70,7 +70,7 @@ fn spans_width(spans: &[Span<'static>]) -> usize {
 
 fn left_text(session: &Session, progress: Option<&JobProgress>) -> (String, Style) {
     if let Some(status) = session.status() {
-        return (status.to_string(), Style::new().fg(theme::ERROR));
+        return (status.to_string(), Style::new().fg(theme::status(status)));
     }
     if let Some(progress) = progress {
         return (progress.to_string(), Style::new());

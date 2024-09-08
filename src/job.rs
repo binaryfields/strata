@@ -84,7 +84,7 @@ impl fmt::Display for JobProgress {
         };
         write!(
             f,
-            "{} {}/{} \u{b7} {label} \u{b7} esc cancels",
+            "{} {}/{} \u{b7} {label} \u{b7} :cancel stops",
             self.kind.label(),
             self.position,
             self.total

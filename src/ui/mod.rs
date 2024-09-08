@@ -11,7 +11,7 @@ use self::prompt::{Confirm, Input, Prompt};
 use self::status_bar::StatusBar;
 use crate::job::JobRequest;
 use crate::key::Key;
-use crate::session::Session;
+use crate::session::{History, Session};
 
 pub use prompt::{InputKind, PromptEvent};
 
@@ -86,8 +86,8 @@ impl Screen {
         self.prompt = Some(Prompt::Confirm(Confirm::new(question, ending, request)));
     }
 
-    pub fn prompt_key(&mut self, key: Key) -> Option<PromptEvent> {
-        let (prompt, event) = self.prompt.take()?.key(key);
+    pub fn prompt_key(&mut self, key: Key, history: &History) -> Option<PromptEvent> {
+        let (prompt, event) = self.prompt.take()?.key(key, history);
         self.prompt = prompt;
         event
     }

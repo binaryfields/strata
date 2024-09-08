@@ -72,7 +72,7 @@ impl App {
     fn resolve(&mut self, key: Key) -> Control {
         match self.screen.layer() {
             Layer::Browse => match self.keymap.command_for(key.normalized()) {
-                Some(spec) => self.run(spec.run),
+                Some(spec) => self.run(|cx| spec.invoke(cx, "")),
                 None => Control::Continue,
             },
             Layer::Help => self.run(|cx| commands::help_key(cx, key)),

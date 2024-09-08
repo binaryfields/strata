@@ -3,7 +3,7 @@ use std::process::Command;
 use crate::error::Error;
 use crate::key::{Code, Key, Modifiers};
 use crate::session::Session;
-use crate::ui::Screen;
+use crate::ui::{InputKind, Screen};
 
 pub use keymap::Keymap;
 
@@ -73,7 +73,19 @@ pub fn help_key(cx: &mut Cx, key: Key) -> Result<(), Error> {
     Ok(())
 }
 
+pub fn command_line(cx: &mut Cx) -> Result<(), Error> {
+    cx.screen.open_input(InputKind::Command, String::new());
+    Ok(())
+}
+
 pub fn quit(cx: &mut Cx) -> Result<(), Error> {
     cx.control = Control::Quit;
     Ok(())
+}
+
+fn split_name(line: &str) -> (&str, &str) {
+    match line.find(char::is_whitespace) {
+        Some(index) => (&line[..index], line[index..].trim()),
+        None => (line, ""),
+    }
 }

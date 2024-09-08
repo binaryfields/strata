@@ -1,6 +1,7 @@
 use ratatui::style::{Color, Modifier, Style};
 
 use crate::files::{EntryKind, FileEntry, LinkState};
+use crate::session::Status;
 use crate::ui::browse::Marker;
 
 pub const SELECTED: Color = Color::Yellow;
@@ -13,6 +14,7 @@ pub const DIR: Color = Color::Blue;
 pub const EXECUTABLE: Color = Color::Green;
 
 pub const ERROR: Color = Color::Red;
+pub const NOTICE: Color = Color::Cyan;
 
 pub const HOST: Color = Color::LightGreen;
 pub const PATH: Color = Color::LightBlue;
@@ -50,5 +52,13 @@ pub fn entry(entry: &FileEntry) -> Style {
             EntryKind::File if entry.is_executable() => Style::new().fg(EXECUTABLE),
             _ => Style::new(),
         }
+    }
+}
+
+pub fn status(status: &Status) -> Color {
+    if status.is_error() {
+        ERROR
+    } else {
+        NOTICE
     }
 }

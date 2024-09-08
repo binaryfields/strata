@@ -9,12 +9,15 @@ use self::Movement::{CharLeft, CharRight, End, Start, WordLeft, WordRight};
 use self::TextEdit::{Delete, Move};
 use super::{InputKind, PromptEvent};
 use crate::key::{Code, Key, Modifiers};
+use crate::session::History;
 use crate::text::display_width;
 
 pub struct Input {
     kind: InputKind,
     text: String,
     caret: usize,
+    back: usize,
+    draft: String,
 }
 
 impl Input {
@@ -23,6 +26,8 @@ impl Input {
             kind,
             caret: text.len(),
             text,
+            back: 0,
+            draft: String::new(),
         }
     }
 
@@ -53,15 +58,16 @@ impl Input {
         self.caret
     }
 
-    pub fn key(mut self, key: Key) -> (Option<Input>, Option<PromptEvent>) {
+    pub fn key(mut self, key: Key, history: &History) -> (Option<Input>, Option<PromptEvent>) {
         let Modifiers { ctrl, alt, .. } = key.mods;
         let event = match (ctrl, alt, key.code) {
             (false, false, Code::Enter) => {
                 return (None, Some(PromptEvent::Submitted(self.kind, self.text)));
             }
-            (false, false, Code::Esc) => return (None, Some(PromptEvent::Cancelled(self.kind))),
-            (false, false, Code::Up) => Some(PromptEvent::Moved(self.kind.clone(), -1)),
-            (false, false, Code::Down) => Some(PromptEvent::Moved(self.kind.clone(), 1)),
+            (false, false, Code::Esc) | (true, false, Code::Char('c')) => return self.cancelled(),
+            (false, false, Code::Backspace) if self.text.is_empty() => return self.cancelled(),
+            (false, false, Code::Up) => self.step(-1, history),
+            (false, false, Code::Down) => self.step(1, history),
             _ => self.edit(key).then(|| self.edited()),
         };
         (Some(self), event)
@@ -69,6 +75,32 @@ impl Input {
 
     pub fn paste(&mut self, text: &str) -> Option<PromptEvent> {
         self.insert(text).then(|| self.edited())
+    }
+
+    fn cancelled(self) -> (Option<Input>, Option<PromptEvent>) {
+        (None, Some(PromptEvent::Cancelled(self.kind)))
+    }
+
+    fn step(&mut self, delta: isize, history: &History) -> Option<PromptEvent> {
+        if let InputKind::Command = self.kind {
+            self.recall(delta, history);
+            return None;
+        }
+        Some(PromptEvent::Moved(self.kind.clone(), delta))
+    }
+
+    fn recall(&mut self, delta: isize, history: &History) {
+        let back = self.back.saturating_add_signed(-delta).min(history.len());
+        if back == self.back {
+            return;
+        }
+        if self.back == 0 {
+            self.draft = self.text.clone();
+        }
+        let line = back.checked_sub(1).and_then(|n| history.nth_back(n));
+        self.text = line.unwrap_or(&self.draft).to_owned();
+        self.caret = self.text.len();
+        self.back = back;
     }
 
     fn edit(&mut self, key: Key) -> bool {

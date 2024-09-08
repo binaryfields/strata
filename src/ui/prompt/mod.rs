@@ -5,6 +5,7 @@ use ratatui::layout::{Position, Rect};
 
 use crate::job::JobRequest;
 use crate::key::Key;
+use crate::session::History;
 
 pub use confirm::Confirm;
 pub use input::Input;
@@ -39,10 +40,10 @@ impl Prompt {
         }
     }
 
-    pub fn key(self, key: Key) -> (Option<Prompt>, Option<PromptEvent>) {
+    pub fn key(self, key: Key, history: &History) -> (Option<Prompt>, Option<PromptEvent>) {
         match self {
             Prompt::Input(input) => {
-                let (input, event) = input.key(key);
+                let (input, event) = input.key(key, history);
                 (input.map(Prompt::Input), event)
             }
             Prompt::Confirm(confirm) => (None, confirm.key(key)),
@@ -63,6 +64,7 @@ pub enum InputKind {
     Search,
     Rename(OsString),
     Create,
+    Command,
 }
 
 impl InputKind {
@@ -72,6 +74,7 @@ impl InputKind {
             InputKind::Search => " /",
             InputKind::Rename(_) => " rename: ",
             InputKind::Create => " create: ",
+            InputKind::Command => " :",
         }
     }
 }

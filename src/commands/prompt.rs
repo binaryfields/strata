@@ -1,11 +1,11 @@
-use super::{files, Cx};
+use super::{files, registry, Cx};
 use crate::error::Error;
 use crate::key::Key;
 use crate::session::Session;
 use crate::ui::{InputKind, PromptEvent};
 
 pub fn key(cx: &mut Cx, key: Key) -> Result<(), Error> {
-    match cx.screen.prompt_key(key) {
+    match cx.screen.prompt_key(key, &cx.session.history) {
         Some(event) => react(cx, event),
         None => Ok(()),
     }
@@ -32,7 +32,7 @@ fn react(cx: &mut Cx, event: PromptEvent) -> Result<(), Error> {
 fn steer(session: &mut Session, kind: &InputKind, delta: isize) {
     match kind {
         InputKind::Filter | InputKind::Search => session.tab.listing_mut().move_by(delta),
-        InputKind::Rename(_) | InputKind::Create => {}
+        InputKind::Rename(_) | InputKind::Create | InputKind::Command => {}
     }
 }
 
@@ -46,6 +46,8 @@ fn finish(cx: &mut Cx, kind: InputKind, text: String) -> Result<(), Error> {
         }
         InputKind::Rename(from) => files::rename_entry(cx, &from, &text),
         InputKind::Create => files::create_entry(cx, &text),
+        InputKind::Command if text.is_empty() => Ok(()),
+        InputKind::Command => registry::run_line(cx, &text),
     }
 }
 
@@ -53,6 +55,6 @@ fn update(session: &mut Session, kind: &InputKind, text: &str) {
     match kind {
         InputKind::Filter => session.tab.listing_mut().set_filter(text),
         InputKind::Search => session.tab.listing_mut().set_search(text),
-        InputKind::Rename(_) | InputKind::Create => {}
+        InputKind::Rename(_) | InputKind::Create | InputKind::Command => {}
     }
 }

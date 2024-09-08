@@ -8,12 +8,14 @@ use crate::files::{Ownership, Preview};
 use crate::ops::Jobs;
 
 pub use clipboard::Clipboard;
+pub use history::History;
 pub use scroll::scroll_offset;
 pub use selection::{Scope, Selection, Targets};
 pub use status::Status;
 pub use tab::Tab;
 
 mod clipboard;
+mod history;
 mod inspector;
 mod listing;
 mod pattern;
@@ -27,6 +29,7 @@ pub struct Session {
     pub tab: Tab,
     pub selection: Selection,
     pub jobs: Jobs,
+    pub history: History,
     status: Option<Status>,
     user_host: String,
     home: Option<PathBuf>,
@@ -43,6 +46,7 @@ impl Session {
             tab,
             selection: Selection::default(),
             jobs: Jobs::default(),
+            history: History::default(),
             status: None,
             user_host: user_host(),
             home: std::env::home_dir(),
@@ -122,6 +126,16 @@ impl Session {
         let mut next = self.config.clone();
         change(&mut next);
         self.apply_config(next);
+    }
+
+    pub fn try_update_config(
+        &mut self,
+        change: impl FnOnce(&mut Config) -> Result<(), String>,
+    ) -> Result<(), Error> {
+        let mut next = self.config.clone();
+        change(&mut next).map_err(Error::Other)?;
+        self.apply_config(next);
+        Ok(())
     }
 
     fn apply_config(&mut self, next: Config) {

@@ -1,4 +1,4 @@
-use super::{cancel, files, help, nav, programs, quit, view, Cx};
+use super::{cancel, command_line, files, help, nav, programs, quit, split_name, view, Cx};
 use crate::error::Error;
 
 #[rustfmt::skip]
@@ -37,16 +37,51 @@ pub const COMMANDS: &[CommandSpec] = &[
     plain("rename", "r", "rename inline", files::rename),
     plain("create", "a", "create (trailing / = dir)", files::create),
     plain("cancel", "esc", "cancel / clear", cancel),
-    plain("help", "?", "this help", help),
-    plain("quit", "q ctrl+c", "quit", quit),
+    plain("help", "?", "this help", help).alias(&["h"]),
+    plain("command", ":", "command line", command_line),
+    plain("quit", "q ctrl+c", "quit", quit).alias(&["q"]),
+    args("cd", "", "[path|-]", "change directory", nav::cd),
+    args("goto", "", "<n>", "jump to a row (:<n>)", nav::goto),
+    args("sort", "", "<name|size|mtime|ext> [reverse]", "set sort", view::sort),
+    args("set", "", "<name> [value]", "set an option", view::set),
+    plain("pwd", "", "print the directory", nav::pwd),
 ];
 
 #[derive(Debug)]
 pub struct CommandSpec {
     pub name: &'static str,
+    pub aliases: &'static [&'static str],
     pub label: &'static str,
     pub binding: &'static str,
-    pub run: fn(&mut Cx) -> Result<(), Error>,
+    pub run: Run,
+}
+
+impl CommandSpec {
+    const fn alias(mut self, aliases: &'static [&'static str]) -> CommandSpec {
+        self.aliases = aliases;
+        self
+    }
+
+    pub fn has_typed_form(&self) -> bool {
+        matches!(self.run, Run::Args(..)) || !self.aliases.is_empty() || self.binding.is_empty()
+    }
+
+    pub fn invoke(&self, cx: &mut Cx, rest: &str) -> Result<(), Error> {
+        match self.run {
+            Run::Plain(_) if !rest.is_empty() => Err(takes_no_arguments(self.name)),
+            Run::Plain(run) => run(cx),
+            Run::Args(usage, _) if rest.is_empty() && usage.starts_with('<') => {
+                Err(Error::Other(format!("{}: expected {usage}", self.name)))
+            }
+            Run::Args(_, run) => run(cx, rest),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum Run {
+    Plain(fn(&mut Cx) -> Result<(), Error>),
+    Args(&'static str, fn(&mut Cx, &str) -> Result<(), Error>),
 }
 
 const fn plain(
@@ -57,12 +92,58 @@ const fn plain(
 ) -> CommandSpec {
     CommandSpec {
         name,
+        aliases: &[],
         label,
         binding,
-        run,
+        run: Run::Plain(run),
     }
 }
 
-pub fn spec(name: &str) -> Option<&'static CommandSpec> {
-    COMMANDS.iter().find(|spec| spec.name == name)
+const fn args(
+    name: &'static str,
+    binding: &'static str,
+    usage: &'static str,
+    label: &'static str,
+    run: fn(&mut Cx, &str) -> Result<(), Error>,
+) -> CommandSpec {
+    CommandSpec {
+        name,
+        aliases: &[],
+        label,
+        binding,
+        run: Run::Args(usage, run),
+    }
+}
+
+pub fn run_line(cx: &mut Cx, line: &str) -> Result<(), Error> {
+    cx.session.history.push(line);
+    let line = line.trim();
+    if line.is_empty() {
+        return Err(Error::Other("empty command".to_owned()));
+    }
+    let (name, rest) = split_name(line);
+    let name = name.strip_suffix('!').unwrap_or(name);
+    if name.is_empty() {
+        return Err(Error::Other(format!("unknown command: {line}")));
+    }
+    if name.parse::<usize>().is_ok() {
+        return match rest {
+            "" => nav::goto(cx, name),
+            _ => Err(takes_no_arguments(name)),
+        };
+    }
+    match spec(name) {
+        Some(spec) => spec.invoke(cx, rest),
+        None => Err(Error::Other(format!("unknown command: {name}"))),
+    }
+}
+
+fn takes_no_arguments(name: &str) -> Error {
+    Error::Other(format!("{name} takes no arguments"))
+}
+
+fn spec(name: &str) -> Option<&'static CommandSpec> {
+    COMMANDS
+        .iter()
+        .find(|spec| spec.name == name || spec.aliases.contains(&name))
 }

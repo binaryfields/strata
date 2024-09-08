@@ -9,6 +9,7 @@ pub enum Status {
     Sorted { by: SortKey, reverse: bool },
     ClipboardCleared,
     JobFinished(JobOutcome),
+    Message(String),
     Error(Error),
 }
 
@@ -17,6 +18,17 @@ impl Status {
         Status::Sorted {
             by: sort.by,
             reverse: sort.reverse,
+        }
+    }
+
+    pub fn is_error(&self) -> bool {
+        match self {
+            Status::HiddenFiles { .. }
+            | Status::Sorted { .. }
+            | Status::ClipboardCleared
+            | Status::Message(_) => false,
+            Status::JobFinished(outcome) => outcome.cancelled || !outcome.failures.is_empty(),
+            Status::Error(_) => true,
         }
     }
 }
@@ -35,6 +47,7 @@ impl fmt::Display for Status {
             }
             Status::ClipboardCleared => f.write_str("clipboard cleared"),
             Status::JobFinished(outcome) => write!(f, "{outcome}"),
+            Status::Message(text) => f.write_str(text),
             Status::Error(error) => write!(f, "{error}"),
         }
     }

@@ -8,7 +8,7 @@ use crate::files::{ListOptions, PreviewOptions, Sort};
 
 pub const TEMPLATE: &[u8] = include_bytes!("../assets/config-template.toml");
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub ui: Ui,
@@ -46,6 +46,24 @@ impl Config {
             max_bytes: self.preview.max_bytes,
             tab_width: self.preview.tab_width,
         })
+    }
+
+    pub fn set(&mut self, name: &str, value: &str) -> Result<(), String> {
+        match name {
+            "hidden" => self.ui.show_hidden = parse_toggle(name, value, self.ui.show_hidden)?,
+            "dirs-first" => self.sort.dirs_first = parse_toggle(name, value, self.sort.dirs_first)?,
+            "reverse" => self.sort.reverse = parse_toggle(name, value, self.sort.reverse)?,
+            "preview" => self.preview.enabled = parse_toggle(name, value, self.preview.enabled)?,
+            "confirm-trash" => {
+                self.ops.confirm_trash = parse_toggle(name, value, self.ops.confirm_trash)?
+            }
+            "preview-bytes" => self.preview.max_bytes = parse_count(name, value)?,
+            "tab-width" => self.preview.tab_width = parse_count(name, value)?,
+            "ratio" => self.ui.ratio = parse_ratio(value)?,
+            "editor" => self.open.editor = value.to_owned(),
+            _ => return Err(format!("set: unknown setting {name:?}")),
+        }
+        self.validate()
     }
 }
 
@@ -120,4 +138,30 @@ pub fn load(path: &Path) -> Result<Config, String> {
 
 pub fn parse(text: &str) -> Result<Config, String> {
     toml::from_str(text).map_err(|e| e.message().to_owned())
+}
+
+fn parse_toggle(name: &str, value: &str, current: bool) -> Result<bool, String> {
+    match value {
+        "" => Ok(!current),
+        "on" | "true" | "yes" | "1" => Ok(true),
+        "off" | "false" | "no" | "0" => Ok(false),
+        _ => Err(format!("set {name}: expected on|off, got {value:?}")),
+    }
+}
+
+fn parse_count(name: &str, value: &str) -> Result<usize, String> {
+    value
+        .parse()
+        .map_err(|_| format!("set {name}: expected a number"))
+}
+
+fn parse_ratio(value: &str) -> Result<[u32; 3], String> {
+    value
+        .split(|c: char| c.is_whitespace() || "[],".contains(c))
+        .filter(|part| !part.is_empty())
+        .map(str::parse)
+        .collect::<Result<Vec<u32>, _>>()
+        .ok()
+        .and_then(|parts| parts.try_into().ok())
+        .ok_or_else(|| "set ratio: expected three integers".to_owned())
 }

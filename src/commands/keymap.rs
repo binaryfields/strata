@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use super::registry::{self, CommandSpec, COMMANDS};
+use super::registry::{CommandSpec, Run, COMMANDS};
 use crate::key::Key;
 
 #[derive(Clone, Debug)]
@@ -12,8 +12,10 @@ impl Keymap {
     pub fn merge(&mut self, keys: &BTreeMap<String, String>) -> Result<(), String> {
         let mut added = Vec::new();
         for (name, value) in keys {
-            let spec =
-                registry::spec(name).ok_or_else(|| format!("[keys] unknown action {name:?}"))?;
+            let spec = COMMANDS
+                .iter()
+                .find(|spec| spec.name == name)
+                .ok_or_else(|| format!("[keys] unknown action {name:?}"))?;
             self.bindings.retain(|(_, held)| held.name != spec.name);
             for part in value.split_whitespace() {
                 let key =
@@ -34,7 +36,7 @@ impl Keymap {
     }
 
     pub fn help_rows(&self) -> Vec<(String, String)> {
-        COMMANDS
+        let mut rows: Vec<(String, String)> = COMMANDS
             .iter()
             .filter_map(|spec| {
                 let keys: Vec<String> = self
@@ -45,7 +47,23 @@ impl Keymap {
                     .collect();
                 (!keys.is_empty()).then(|| (keys.join(" "), spec.label.to_owned()))
             })
-            .collect()
+            .collect();
+        rows.extend(
+            COMMANDS
+                .iter()
+                .filter(|spec| spec.has_typed_form())
+                .map(|spec| {
+                    let mut label = match spec.run {
+                        Run::Plain(_) => spec.label.to_owned(),
+                        Run::Args(usage, _) => format!("{usage} {}", spec.label),
+                    };
+                    for alias in spec.aliases {
+                        label.push_str(&format!(" (:{alias})"));
+                    }
+                    (format!(":{}", spec.name), label)
+                }),
+        );
+        rows
     }
 
     fn bind(&mut self, key: Key, spec: &'static CommandSpec) -> Result<(), String> {

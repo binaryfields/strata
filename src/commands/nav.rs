@@ -4,6 +4,8 @@ use std::path::Path;
 use super::{programs, Cx};
 use crate::error::Error;
 use crate::files::{EntryKind, LinkState};
+use crate::path;
+use crate::session::Status;
 use crate::ui::InputKind;
 
 // ---- Cursor ----
@@ -26,6 +28,14 @@ pub fn top(cx: &mut Cx) -> Result<(), Error> {
 
 pub fn bottom(cx: &mut Cx) -> Result<(), Error> {
     cx.session.tab.listing_mut().move_to(usize::MAX);
+    Ok(())
+}
+
+pub fn goto(cx: &mut Cx, rest: &str) -> Result<(), Error> {
+    let row = rest
+        .parse::<usize>()
+        .map_err(|_| Error::Other("goto: expected a row number".to_owned()))?;
+    cx.session.tab.listing_mut().move_to(row.saturating_sub(1));
     Ok(())
 }
 
@@ -68,6 +78,23 @@ pub fn home(cx: &mut Cx) -> Result<(), Error> {
 
 pub fn refresh(cx: &mut Cx) -> Result<(), Error> {
     cx.session.tab.reload(None)
+}
+
+pub fn cd(cx: &mut Cx, rest: &str) -> Result<(), Error> {
+    match rest {
+        "" | "~" => home(cx),
+        "-" => back(cx),
+        raw => {
+            let target = path::resolve(cx.session.tab.cwd(), cx.session.home(), raw);
+            cx.session.tab.enter(target, None)
+        }
+    }
+}
+
+pub fn pwd(cx: &mut Cx) -> Result<(), Error> {
+    let cwd = cx.session.tab.cwd().display().to_string();
+    cx.session.notify(Status::Message(cwd));
+    Ok(())
 }
 
 // ---- Search ----
