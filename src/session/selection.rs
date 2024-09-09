@@ -28,6 +28,12 @@ impl Selection {
         self.paths.clear();
     }
 
+    pub fn remove_all(&mut self, dir: &Path, names: impl IntoIterator<Item = impl AsRef<Path>>) {
+        for name in names {
+            self.paths.remove(&dir.join(name));
+        }
+    }
+
     pub fn prune_missing(&mut self) {
         self.paths.retain(|path| fs::symlink_metadata(path).is_ok());
     }

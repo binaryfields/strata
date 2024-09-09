@@ -1,11 +1,12 @@
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
+use std::path::PathBuf;
 
-use super::Cx;
+use super::{prompt, Cx};
 use crate::error::Error;
 use crate::job::JobRequest;
-use crate::ops;
 use crate::session::Status;
 use crate::ui::InputKind;
+use crate::{ops, path};
 
 // ---- Selection ----
 
@@ -36,11 +37,38 @@ pub fn clear_selection(cx: &mut Cx) -> Result<(), Error> {
     Ok(())
 }
 
+pub fn select(cx: &mut Cx, rest: &str) -> Result<(), Error> {
+    let names = matching_names(cx, rest)?;
+    cx.session.selection.insert_all(cx.session.tab.cwd(), names);
+    Ok(())
+}
+
+pub fn unselect(cx: &mut Cx, rest: &str) -> Result<(), Error> {
+    let names = matching_names(cx, rest)?;
+    cx.session.selection.remove_all(cx.session.tab.cwd(), names);
+    Ok(())
+}
+
+fn matching_names(cx: &Cx, pattern: &str) -> Result<Vec<OsString>, Error> {
+    let names = cx.session.tab.listing().matching_names(pattern);
+    if names.is_empty() {
+        return Err(Error::NoMatch(pattern.to_owned()));
+    }
+    Ok(names)
+}
+
 // ---- Transfer ----
 
-pub fn copy(cx: &mut Cx) -> Result<(), Error> {
-    let paths = cx.session.targets().paths;
-    cx.session.set_clipboard(paths, false);
+pub fn copy(cx: &mut Cx, rest: &str) -> Result<(), Error> {
+    let sources = cx.session.targets().paths;
+    if rest.is_empty() {
+        cx.session.set_clipboard(sources, false);
+        return Ok(());
+    }
+    let dest = destination(cx, "copy", rest)?;
+    if !sources.is_empty() {
+        cx.session.jobs.start(JobRequest::Copy { sources, dest });
+    }
     Ok(())
 }
 
@@ -58,6 +86,23 @@ pub fn clear_clipboard(cx: &mut Cx) -> Result<(), Error> {
     cx.session.clear_clipboard();
     cx.session.notify(Status::ClipboardCleared);
     Ok(())
+}
+
+pub fn move_into(cx: &mut Cx, rest: &str) -> Result<(), Error> {
+    let dest = destination(cx, "move", rest)?;
+    let sources = cx.session.targets().paths;
+    if !sources.is_empty() {
+        cx.session.jobs.start(JobRequest::Move { sources, dest });
+    }
+    Ok(())
+}
+
+fn destination(cx: &Cx, verb: &str, raw: &str) -> Result<PathBuf, Error> {
+    let dest = path::resolve(cx.session.tab.cwd(), cx.session.home(), raw);
+    match dest.is_dir() {
+        true => Ok(dest),
+        false => Err(Error::Other(format!("{verb}: not a directory: {raw}"))),
+    }
 }
 
 // ---- Removal ----
@@ -95,19 +140,28 @@ pub fn delete(cx: &mut Cx) -> Result<(), Error> {
 
 // ---- Naming ----
 
-pub fn rename(cx: &mut Cx) -> Result<(), Error> {
+pub fn rename(cx: &mut Cx, rest: &str) -> Result<(), Error> {
     let name = match cx.session.tab.listing().cursor_entry() {
         Some(entry) => entry.name.clone(),
         None => return Ok(()),
     };
     let text = name.to_string_lossy().into_owned();
-    cx.screen.open_input(InputKind::Rename(name), text);
-    Ok(())
+    prompt::open_or_submit(cx, InputKind::Rename(name), text, rest)
 }
 
-pub fn create(cx: &mut Cx) -> Result<(), Error> {
-    cx.screen.open_input(InputKind::Create, String::new());
-    Ok(())
+pub fn create(cx: &mut Cx, rest: &str) -> Result<(), Error> {
+    prompt::open_or_submit(cx, InputKind::Create, String::new(), rest)
+}
+
+pub fn mkdir(cx: &mut Cx, rest: &str) -> Result<(), Error> {
+    create_entry(cx, &format!("{}/", rest.trim_end_matches('/')))
+}
+
+pub fn touch(cx: &mut Cx, rest: &str) -> Result<(), Error> {
+    if rest.ends_with('/') {
+        return Err(Error::Other(format!("touch: {rest} names a directory")));
+    }
+    create_entry(cx, rest)
 }
 
 pub fn rename_entry(cx: &mut Cx, from: &OsStr, to: &str) -> Result<(), Error> {

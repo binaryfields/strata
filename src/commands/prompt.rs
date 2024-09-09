@@ -4,6 +4,15 @@ use crate::key::Key;
 use crate::session::Session;
 use crate::ui::{InputKind, PromptEvent};
 
+pub fn open_or_submit(cx: &mut Cx, kind: InputKind, text: String, rest: &str) -> Result<(), Error> {
+    if rest.is_empty() {
+        cx.screen.open_input(kind, text);
+        return Ok(());
+    }
+    update(cx.session, &kind, rest);
+    finish(cx, kind, rest.to_owned())
+}
+
 pub fn key(cx: &mut Cx, key: Key) -> Result<(), Error> {
     match cx.screen.prompt_key(key, &cx.session.history) {
         Some(event) => react(cx, event),

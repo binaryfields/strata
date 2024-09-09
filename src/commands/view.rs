@@ -57,6 +57,12 @@ pub fn set(cx: &mut Cx, rest: &str) -> Result<(), Error> {
     if name.is_empty() {
         return Err(Error::Other("set: expected a setting name".to_owned()));
     }
+    if let Some(name) = name.strip_suffix('?') {
+        let value = cx.session.config().get(name).map_err(Error::Other)?;
+        cx.session
+            .notify(Status::Message(format!("{name}={value}")));
+        return Ok(());
+    }
     cx.session
         .try_update_config(|config| config.set(name, value))
 }

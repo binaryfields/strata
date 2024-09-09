@@ -1,7 +1,7 @@
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
-use super::pattern::{matches_filter, matches_search};
+use super::pattern::{matches_filter, matches_glob, matches_search};
 use super::scroll::scroll_offset;
 use crate::error::Error;
 use crate::files::{DirSnapshot, FileEntry};
@@ -163,6 +163,15 @@ impl Listing {
         self.visible
             .iter()
             .map(|&index| self.snapshot.entries[index].name.as_os_str())
+    }
+
+    pub fn matching_names(&self, pattern: &str) -> Vec<OsString> {
+        self.visible
+            .iter()
+            .map(|&index| &self.snapshot.entries[index].name)
+            .filter(|name| matches_glob(name, pattern))
+            .cloned()
+            .collect()
     }
 
     fn position(&self, name: &OsStr) -> Option<usize> {

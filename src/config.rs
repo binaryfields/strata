@@ -49,21 +49,38 @@ impl Config {
     }
 
     pub fn set(&mut self, name: &str, value: &str) -> Result<(), String> {
-        match name {
-            "hidden" => self.ui.show_hidden = parse_toggle(name, value, self.ui.show_hidden)?,
-            "dirs-first" => self.sort.dirs_first = parse_toggle(name, value, self.sort.dirs_first)?,
-            "reverse" => self.sort.reverse = parse_toggle(name, value, self.sort.reverse)?,
-            "preview" => self.preview.enabled = parse_toggle(name, value, self.preview.enabled)?,
-            "confirm-trash" => {
-                self.ops.confirm_trash = parse_toggle(name, value, self.ops.confirm_trash)?
-            }
-            "preview-bytes" => self.preview.max_bytes = parse_count(name, value)?,
-            "tab-width" => self.preview.tab_width = parse_count(name, value)?,
-            "ratio" => self.ui.ratio = parse_ratio(value)?,
-            "editor" => self.open.editor = value.to_owned(),
-            _ => return Err(format!("set: unknown setting {name:?}")),
+        match self.field(name)? {
+            Field::Toggle(on) => *on = parse_toggle(name, value, *on)?,
+            Field::Count(count) => *count = parse_count(name, value)?,
+            Field::Ratio(ratio) => *ratio = parse_ratio(value)?,
+            Field::Text(text) => *text = value.to_owned(),
         }
         self.validate()
+    }
+
+    pub fn get(&self, name: &str) -> Result<String, String> {
+        let value = match self.clone().field(name)? {
+            Field::Toggle(on) => toggle_label(*on),
+            Field::Count(count) => count.to_string(),
+            Field::Ratio([a, b, c]) => format!("{a} {b} {c}"),
+            Field::Text(text) => text.clone(),
+        };
+        Ok(value)
+    }
+
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        match name {
+            "hidden" => Ok(Field::Toggle(&mut self.ui.show_hidden)),
+            "dirs-first" => Ok(Field::Toggle(&mut self.sort.dirs_first)),
+            "reverse" => Ok(Field::Toggle(&mut self.sort.reverse)),
+            "preview" => Ok(Field::Toggle(&mut self.preview.enabled)),
+            "confirm-trash" => Ok(Field::Toggle(&mut self.ops.confirm_trash)),
+            "preview-bytes" => Ok(Field::Count(&mut self.preview.max_bytes)),
+            "tab-width" => Ok(Field::Count(&mut self.preview.tab_width)),
+            "ratio" => Ok(Field::Ratio(&mut self.ui.ratio)),
+            "editor" => Ok(Field::Text(&mut self.open.editor)),
+            _ => Err(format!("set: unknown setting {name:?}")),
+        }
     }
 }
 
@@ -121,6 +138,13 @@ pub struct Open {
     pub editor: String,
 }
 
+enum Field<'a> {
+    Toggle(&'a mut bool),
+    Count(&'a mut usize),
+    Ratio(&'a mut [u32; 3]),
+    Text(&'a mut String),
+}
+
 pub fn path() -> PathBuf {
     match std::env::home_dir() {
         Some(home) => home.join(".config/strata/config.toml"),
@@ -164,4 +188,8 @@ fn parse_ratio(value: &str) -> Result<[u32; 3], String> {
         .ok()
         .and_then(|parts| parts.try_into().ok())
         .ok_or_else(|| "set ratio: expected three integers".to_owned())
+}
+
+fn toggle_label(value: bool) -> String {
+    if value { "on" } else { "off" }.to_owned()
 }

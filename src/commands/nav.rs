@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-use super::{programs, Cx};
+use super::{programs, prompt, Cx};
 use crate::error::Error;
 use crate::files::{EntryKind, LinkState};
 use crate::path;
@@ -99,14 +99,12 @@ pub fn pwd(cx: &mut Cx) -> Result<(), Error> {
 
 // ---- Search ----
 
-pub fn filter(cx: &mut Cx) -> Result<(), Error> {
-    cx.screen.open_input(InputKind::Filter, String::new());
-    Ok(())
+pub fn filter(cx: &mut Cx, rest: &str) -> Result<(), Error> {
+    prompt::open_or_submit(cx, InputKind::Filter, String::new(), rest)
 }
 
-pub fn search(cx: &mut Cx) -> Result<(), Error> {
-    cx.screen.open_input(InputKind::Search, String::new());
-    Ok(())
+pub fn search(cx: &mut Cx, rest: &str) -> Result<(), Error> {
+    prompt::open_or_submit(cx, InputKind::Search, String::new(), rest)
 }
 
 pub fn repeat_search(cx: &mut Cx, step: isize) -> Result<(), Error> {
