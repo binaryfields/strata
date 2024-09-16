@@ -29,6 +29,22 @@ pub fn edit_file(cx: &mut Cx, rest: &str) -> Result<(), Error> {
     }
 }
 
+pub fn shell(cx: &mut Cx) -> Result<(), Error> {
+    cx.control = Control::Suspend(open::shell(cx.session.tab.cwd()));
+    Ok(())
+}
+
+pub fn run_in_shell(cx: &mut Cx, rest: &str) -> Result<(), Error> {
+    let tab = &cx.session.tab;
+    let file = tab.cursor_path().unwrap_or_default();
+    let targets = match cx.session.selection.paths() {
+        paths if paths.is_empty() => tab.cursor_path().into_iter().collect(),
+        paths => paths,
+    };
+    cx.control = Control::Suspend(open::shell_line(rest, tab.cwd(), &file, &targets));
+    Ok(())
+}
+
 pub fn open_file(cx: &mut Cx) -> Result<(), Error> {
     let path = match cx.session.tab.cursor_path() {
         Some(path) => path,

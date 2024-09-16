@@ -1,8 +1,18 @@
+use std::ffi::OsString;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::terminal::{self, Term};
+
+const SHELL_LINE: &str = r#"strata_line=$1 strata_file=$2 strata_dir=$3
+shift 3
+eval "$strata_line"
+strata_status=$?
+printf '\npress enter to return'
+read -r strata_line
+exit "$strata_status"
+"#;
 
 pub fn editor(path: &Path, configured_editor: &str) -> Command {
     let (program, args) = editor_command(configured_editor);
@@ -23,6 +33,49 @@ fn editor_command(configured_editor: &str) -> (String, Vec<String>) {
         }
     }
     ("vi".to_owned(), Vec::new())
+}
+
+pub fn shell(dir: &Path) -> Command {
+    let program = std::env::var_os("SHELL").unwrap_or_else(|| OsString::from("sh"));
+    let mut command = Command::new(program);
+    command.current_dir(dir);
+    command
+}
+
+pub fn shell_line(line: &str, dir: &Path, file: &Path, targets: &[PathBuf]) -> Command {
+    let mut command = Command::new("sh");
+    command
+        .arg("-c")
+        .arg(SHELL_LINE)
+        .arg("strata")
+        .arg(expand(line))
+        .arg(file)
+        .arg(dir)
+        .args(targets)
+        .current_dir(dir);
+    command
+}
+
+fn expand(line: &str) -> String {
+    let mut script = String::new();
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            script.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('f') => script.push_str("\"$strata_file\""),
+            Some('s') => script.push_str("\"$@\""),
+            Some('d') => script.push_str("\"$strata_dir\""),
+            Some('%') | None => script.push('%'),
+            Some(other) => {
+                script.push('%');
+                script.push(other);
+            }
+        }
+    }
+    script
 }
 
 pub fn in_foreground(terminal: &mut Term, mut command: Command) -> io::Result<Result<(), String>> {

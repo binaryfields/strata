@@ -45,6 +45,8 @@ pub const COMMANDS: &[CommandSpec] = &[
     args("sort", "", "<name|size|mtime|ext> [reverse]", "set sort", view::sort),
     args("set", "", "<name>[?] [value]", "set or show an option", view::set),
     args("edit", "", "[path]", "open in the editor", programs::edit_file),
+    plain("shell", "", "open a shell here", programs::shell).alias(&["sh"]),
+    args("!", "", "<cmd>", "run in sh (%f %s %d)", programs::run_in_shell),
     args("move", "", "<dir>", "move to a directory", files::move_into),
     args("mkdir", "", "<path>", "make a directory", files::mkdir),
     args("touch", "", "<path>", "make a file", files::touch),
@@ -127,8 +129,13 @@ pub fn run_line(cx: &mut Cx, line: &str) -> Result<(), Error> {
     if line.is_empty() {
         return Err(Error::Other("empty command".to_owned()));
     }
-    let (name, rest) = split_name(line);
-    let name = name.strip_suffix('!').unwrap_or(name);
+    let (name, rest) = match line.strip_prefix('!') {
+        Some(command) => ("!", command.trim()),
+        None => {
+            let (name, rest) = split_name(line);
+            (name.strip_suffix('!').unwrap_or(name), rest)
+        }
+    };
     if name.is_empty() {
         return Err(Error::Other(format!("unknown command: {line}")));
     }

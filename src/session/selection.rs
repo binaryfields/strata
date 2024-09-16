@@ -46,6 +46,10 @@ impl Selection {
         self.paths.len()
     }
 
+    pub fn paths(&self) -> Vec<PathBuf> {
+        self.paths.iter().cloned().collect()
+    }
+
     pub fn roots(&self) -> Vec<PathBuf> {
         let mut covered: HashMap<&Path, bool> = HashMap::new();
         self.paths
