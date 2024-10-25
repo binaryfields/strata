@@ -42,7 +42,7 @@ impl Screen {
         }
         let [top, body, bottom] = frame_rows(area);
         self.rows = body.height as usize;
-        session.tab.listing_mut().follow(self.rows);
+        session.tab_mut().listing_mut().follow(self.rows);
         let session = &*session;
         PathBar { session }.render(top, buf);
         match &mut self.pane {

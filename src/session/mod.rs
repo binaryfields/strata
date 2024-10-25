@@ -13,6 +13,7 @@ pub use scroll::scroll_offset;
 pub use selection::{Scope, Selection, Targets};
 pub use status::Status;
 pub use tab::Tab;
+pub use tabs::Tabs;
 
 mod clipboard;
 mod history;
@@ -23,10 +24,11 @@ mod scroll;
 mod selection;
 mod status;
 mod tab;
+mod tabs;
 
 pub struct Session {
     config: Config,
-    pub tab: Tab,
+    pub tabs: Tabs,
     pub selection: Selection,
     pub jobs: Jobs,
     pub history: History,
@@ -40,10 +42,10 @@ pub struct Session {
 
 impl Session {
     pub fn new(cwd: PathBuf, config: Config) -> io::Result<Session> {
-        let tab = Tab::new(cwd, config.list_options())?;
+        let tabs = Tabs::new(cwd, config.list_options())?;
         Ok(Session {
             config,
-            tab,
+            tabs,
             selection: Selection::default(),
             jobs: Jobs::default(),
             history: History::default(),
@@ -58,6 +60,14 @@ impl Session {
 
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    pub fn tab(&self) -> &Tab {
+        self.tabs.active()
+    }
+
+    pub fn tab_mut(&mut self) -> &mut Tab {
+        self.tabs.active_mut()
     }
 
     pub fn status(&self) -> Option<&Status> {
@@ -86,12 +96,12 @@ impl Session {
 
     pub fn settle(&mut self) {
         for outcome in self.jobs.drain_finished() {
-            let _ = self.tab.reload(None);
+            let _ = self.tabs.active_mut().reload(None);
             self.notify(Status::JobFinished(outcome));
         }
         self.prune_selection();
         self.inspector
-            .refresh(&self.tab, self.config.preview_options());
+            .refresh(self.tabs.active(), self.config.preview_options());
     }
 
     pub fn busy(&self) -> bool {
@@ -100,7 +110,7 @@ impl Session {
 
     pub fn resumed(&mut self, result: Result<(), String>) {
         self.report(result.map_err(Error::Other));
-        let reloaded = self.tab.reload(None);
+        let reloaded = self.tabs.active_mut().reload(None);
         self.report(reloaded);
     }
 
@@ -152,7 +162,7 @@ impl Session {
         self.config = next;
         self.inspector.invalidate();
         if relist {
-            let _ = self.tab.set_options(self.config.list_options());
+            self.tabs.set_options(&self.config.list_options());
         }
         if let Some(status) = status {
             self.notify(status);
@@ -161,9 +171,10 @@ impl Session {
 
     pub fn targets(&self) -> Targets {
         let paths = self.selection.roots();
-        match self.tab.listing().cursor_entry() {
+        let tab = self.tabs.active();
+        match tab.listing().cursor_entry() {
             Some(entry) if paths.is_empty() => Targets {
-                paths: self.tab.cursor_path().into_iter().collect(),
+                paths: tab.cursor_path().into_iter().collect(),
                 scope: Scope::Entry(entry.name.clone()),
             },
             _ => Targets {
@@ -174,7 +185,7 @@ impl Session {
     }
 
     fn prune_selection(&mut self) {
-        let generation = self.tab.generation();
+        let generation = self.tabs.active().generation();
         if self.pruned_at != generation {
             self.selection.prune_missing();
             self.pruned_at = generation;
@@ -189,7 +200,7 @@ impl Session {
     }
 
     pub fn paste(&mut self) -> Result<(), Error> {
-        let dest = self.tab.cwd().to_path_buf();
+        let dest = self.tabs.active().cwd().to_path_buf();
         let (request, cut) = match &self.clipboard {
             Some(clipboard) => (clipboard.request(dest), clipboard.is_cut()),
             None => return Err(Error::ClipboardEmpty),

@@ -57,7 +57,7 @@ fn right_spans(session: &Session, progress: Option<&JobProgress>) -> Vec<Span<'s
         ));
         spans.push(Span::raw(" "));
     }
-    let listing = session.tab.listing();
+    let listing = session.tab().listing();
     let position = listing.cursor().map_or(0, |cursor| cursor + 1);
     let total = listing.len();
     spans.push(Span::raw(format!("{position}/{total} ")));
@@ -75,7 +75,7 @@ fn left_text(session: &Session, progress: Option<&JobProgress>) -> (String, Styl
     if let Some(progress) = progress {
         return (progress.to_string(), Style::new());
     }
-    match (session.tab.listing().cursor_entry(), session.ownership()) {
+    match (session.tab().listing().cursor_entry(), session.ownership()) {
         (Some(entry), Some(ownership)) => (
             entry_details(entry, ownership),
             Style::new().fg(theme::DETAIL),

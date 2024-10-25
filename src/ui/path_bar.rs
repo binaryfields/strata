@@ -18,11 +18,12 @@ pub struct PathBar<'a> {
 
 impl Widget for PathBar<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let mut dir = abbreviate_home(self.session.tab.cwd(), self.session.home());
+        let tab = self.session.tab();
+        let mut dir = abbreviate_home(tab.cwd(), self.session.home());
         if !dir.ends_with('/') {
             dir.push('/');
         }
-        let name = match self.session.tab.listing().cursor_entry() {
+        let name = match tab.listing().cursor_entry() {
             Some(entry) => entry.name.to_string_lossy(),
             None => "".into(),
         };

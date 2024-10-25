@@ -91,9 +91,8 @@ impl Tab {
         self.enter(self.cwd().to_path_buf(), focus)
     }
 
-    pub fn set_options(&mut self, options: ListOptions) -> Result<(), Error> {
+    pub fn set_options(&mut self, options: ListOptions) {
         self.options = options;
-        self.reload(None)
     }
 
     fn read(&self, path: &Path) -> Result<DirSnapshot, Error> {

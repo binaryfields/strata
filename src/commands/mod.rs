@@ -45,10 +45,10 @@ pub fn cancel(cx: &mut Cx) -> Result<(), Error> {
     let session = &mut *cx.session;
     if session.busy() {
         session.jobs.cancel_all();
-    } else if session.tab.listing().filter().is_some() {
-        session.tab.listing_mut().set_filter("");
-    } else if session.tab.listing().search().is_some() {
-        session.tab.listing_mut().set_search("");
+    } else if session.tab().listing().filter().is_some() {
+        session.tab_mut().listing_mut().set_filter("");
+    } else if session.tab().listing().search().is_some() {
+        session.tab_mut().listing_mut().set_search("");
     } else if !session.selection.is_empty() {
         session.selection.clear();
     }

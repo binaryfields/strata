@@ -23,7 +23,7 @@ pub struct Browse<'a> {
 impl Widget for Browse<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let session = self.session;
-        let tab = &session.tab;
+        let tab = session.tab();
         let listing = tab.listing();
         let markers = Markers {
             selection: &session.selection,

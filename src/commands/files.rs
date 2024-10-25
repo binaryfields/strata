@@ -11,24 +11,30 @@ use crate::{ops, path};
 // ---- Selection ----
 
 pub fn toggle_selection(cx: &mut Cx) -> Result<(), Error> {
-    let name = match cx.session.tab.listing().cursor_entry() {
+    let name = match cx.session.tabs.active().listing().cursor_entry() {
         Some(entry) => entry.name.clone(),
         None => return Ok(()),
     };
-    cx.session.selection.toggle(cx.session.tab.cwd(), [&name]);
-    cx.session.tab.listing_mut().move_by(1);
+    cx.session
+        .selection
+        .toggle(cx.session.tabs.active().cwd(), [&name]);
+    cx.session.tabs.active_mut().listing_mut().move_by(1);
     Ok(())
 }
 
 pub fn select_all(cx: &mut Cx) -> Result<(), Error> {
-    let names = cx.session.tab.listing().visible_names();
-    cx.session.selection.insert_all(cx.session.tab.cwd(), names);
+    let names = cx.session.tabs.active().listing().visible_names();
+    cx.session
+        .selection
+        .insert_all(cx.session.tabs.active().cwd(), names);
     Ok(())
 }
 
 pub fn invert_selection(cx: &mut Cx) -> Result<(), Error> {
-    let names = cx.session.tab.listing().visible_names();
-    cx.session.selection.toggle(cx.session.tab.cwd(), names);
+    let names = cx.session.tabs.active().listing().visible_names();
+    cx.session
+        .selection
+        .toggle(cx.session.tabs.active().cwd(), names);
     Ok(())
 }
 
@@ -39,18 +45,22 @@ pub fn clear_selection(cx: &mut Cx) -> Result<(), Error> {
 
 pub fn select(cx: &mut Cx, rest: &str) -> Result<(), Error> {
     let names = matching_names(cx, rest)?;
-    cx.session.selection.insert_all(cx.session.tab.cwd(), names);
+    cx.session
+        .selection
+        .insert_all(cx.session.tabs.active().cwd(), names);
     Ok(())
 }
 
 pub fn unselect(cx: &mut Cx, rest: &str) -> Result<(), Error> {
     let names = matching_names(cx, rest)?;
-    cx.session.selection.remove_all(cx.session.tab.cwd(), names);
+    cx.session
+        .selection
+        .remove_all(cx.session.tabs.active().cwd(), names);
     Ok(())
 }
 
 fn matching_names(cx: &Cx, pattern: &str) -> Result<Vec<OsString>, Error> {
-    let names = cx.session.tab.listing().matching_names(pattern);
+    let names = cx.session.tabs.active().listing().matching_names(pattern);
     if names.is_empty() {
         return Err(Error::NoMatch(pattern.to_owned()));
     }
@@ -98,7 +108,7 @@ pub fn move_into(cx: &mut Cx, rest: &str) -> Result<(), Error> {
 }
 
 fn destination(cx: &Cx, verb: &str, raw: &str) -> Result<PathBuf, Error> {
-    let dest = path::resolve(cx.session.tab.cwd(), cx.session.home(), raw);
+    let dest = path::resolve(cx.session.tab().cwd(), cx.session.home(), raw);
     match dest.is_dir() {
         true => Ok(dest),
         false => Err(Error::Other(format!("{verb}: not a directory: {raw}"))),
@@ -141,7 +151,7 @@ pub fn delete(cx: &mut Cx) -> Result<(), Error> {
 // ---- Naming ----
 
 pub fn rename(cx: &mut Cx, rest: &str) -> Result<(), Error> {
-    let name = match cx.session.tab.listing().cursor_entry() {
+    let name = match cx.session.tab().listing().cursor_entry() {
         Some(entry) => entry.name.clone(),
         None => return Ok(()),
     };
@@ -168,14 +178,14 @@ pub fn rename_entry(cx: &mut Cx, from: &OsStr, to: &str) -> Result<(), Error> {
     if to.is_empty() || to == from.to_string_lossy() {
         return Ok(());
     }
-    let focus = ops::rename(cx.session.tab.cwd(), from, to)?;
-    cx.session.tab.reload(Some(focus))
+    let focus = ops::rename(cx.session.tab().cwd(), from, to)?;
+    cx.session.tab_mut().reload(Some(focus))
 }
 
 pub fn create_entry(cx: &mut Cx, text: &str) -> Result<(), Error> {
     if text.is_empty() {
         return Ok(());
     }
-    let focus = ops::create(cx.session.tab.cwd(), text)?;
-    cx.session.tab.reload(focus)
+    let focus = ops::create(cx.session.tab().cwd(), text)?;
+    cx.session.tab_mut().reload(focus)
 }

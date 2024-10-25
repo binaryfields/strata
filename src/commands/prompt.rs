@@ -40,7 +40,7 @@ fn react(cx: &mut Cx, event: PromptEvent) -> Result<(), Error> {
 
 fn steer(session: &mut Session, kind: &InputKind, delta: isize) {
     match kind {
-        InputKind::Filter | InputKind::Search => session.tab.listing_mut().move_by(delta),
+        InputKind::Filter | InputKind::Search => session.tab_mut().listing_mut().move_by(delta),
         InputKind::Rename(_) | InputKind::Create | InputKind::Command => {}
     }
 }
@@ -62,8 +62,8 @@ fn finish(cx: &mut Cx, kind: InputKind, text: String) -> Result<(), Error> {
 
 fn update(session: &mut Session, kind: &InputKind, text: &str) {
     match kind {
-        InputKind::Filter => session.tab.listing_mut().set_filter(text),
-        InputKind::Search => session.tab.listing_mut().set_search(text),
+        InputKind::Filter => session.tab_mut().listing_mut().set_filter(text),
+        InputKind::Search => session.tab_mut().listing_mut().set_search(text),
         InputKind::Rename(_) | InputKind::Create | InputKind::Command => {}
     }
 }
