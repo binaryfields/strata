@@ -16,6 +16,9 @@ pub const EXECUTABLE: Color = Color::Green;
 pub const ERROR: Color = Color::Red;
 pub const NOTICE: Color = Color::Cyan;
 
+pub const TAB_ACTIVE: Modifier = Modifier::REVERSED;
+pub const TAB: Modifier = Modifier::DIM;
+
 pub const HOST: Color = Color::LightGreen;
 pub const PATH: Color = Color::LightBlue;
 

@@ -26,7 +26,7 @@ impl Widget for Browse<'_> {
         let tab = session.tab();
         let listing = tab.listing();
         let markers = Markers {
-            selection: &session.selection,
+            selection: tab.selection(),
             clipboard: session.clipboard(),
         };
         let (parent_area, current_area, preview_area) = pane_areas(area, session.config().ui.ratio);

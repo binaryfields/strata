@@ -29,7 +29,6 @@ mod tabs;
 pub struct Session {
     config: Config,
     pub tabs: Tabs,
-    pub selection: Selection,
     pub jobs: Jobs,
     pub history: History,
     status: Option<Status>,
@@ -37,7 +36,6 @@ pub struct Session {
     home: Option<PathBuf>,
     clipboard: Option<Clipboard>,
     inspector: Inspector,
-    pruned_at: u64,
 }
 
 impl Session {
@@ -46,7 +44,6 @@ impl Session {
         Ok(Session {
             config,
             tabs,
-            selection: Selection::default(),
             jobs: Jobs::default(),
             history: History::default(),
             status: None,
@@ -54,7 +51,6 @@ impl Session {
             home: std::env::home_dir(),
             clipboard: None,
             inspector: Inspector::default(),
-            pruned_at: 0,
         })
     }
 
@@ -99,7 +95,6 @@ impl Session {
             let _ = self.tabs.active_mut().reload(None);
             self.notify(Status::JobFinished(outcome));
         }
-        self.prune_selection();
         self.inspector
             .refresh(self.tabs.active(), self.config.preview_options());
     }
@@ -166,29 +161,6 @@ impl Session {
         }
         if let Some(status) = status {
             self.notify(status);
-        }
-    }
-
-    pub fn targets(&self) -> Targets {
-        let paths = self.selection.roots();
-        let tab = self.tabs.active();
-        match tab.listing().cursor_entry() {
-            Some(entry) if paths.is_empty() => Targets {
-                paths: tab.cursor_path().into_iter().collect(),
-                scope: Scope::Entry(entry.name.clone()),
-            },
-            _ => Targets {
-                paths,
-                scope: Scope::Selected,
-            },
-        }
-    }
-
-    fn prune_selection(&mut self) {
-        let generation = self.tabs.active().generation();
-        if self.pruned_at != generation {
-            self.selection.prune_missing();
-            self.pruned_at = generation;
         }
     }
 

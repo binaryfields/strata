@@ -37,7 +37,7 @@ pub fn shell(cx: &mut Cx) -> Result<(), Error> {
 pub fn run_in_shell(cx: &mut Cx, rest: &str) -> Result<(), Error> {
     let tab = cx.session.tab();
     let file = tab.cursor_path().unwrap_or_default();
-    let targets = match cx.session.selection.paths() {
+    let targets = match tab.selection().paths() {
         paths if paths.is_empty() => tab.cursor_path().into_iter().collect(),
         paths => paths,
     };

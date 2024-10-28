@@ -49,7 +49,7 @@ fn right_spans(session: &Session, progress: Option<&JobProgress>) -> Vec<Span<'s
         ));
         spans.push(Span::raw(" "));
     }
-    let selected = session.selection.len();
+    let selected = session.tab().selection().len();
     if selected > 0 {
         spans.push(Span::styled(
             format!(" {selected} "),

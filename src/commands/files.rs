@@ -1,4 +1,4 @@
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use super::{prompt, Cx};
@@ -11,66 +11,39 @@ use crate::{ops, path};
 // ---- Selection ----
 
 pub fn toggle_selection(cx: &mut Cx) -> Result<(), Error> {
-    let name = match cx.session.tabs.active().listing().cursor_entry() {
-        Some(entry) => entry.name.clone(),
-        None => return Ok(()),
-    };
-    cx.session
-        .selection
-        .toggle(cx.session.tabs.active().cwd(), [&name]);
-    cx.session.tabs.active_mut().listing_mut().move_by(1);
+    let tab = cx.session.tab_mut();
+    tab.toggle_selection();
+    tab.listing_mut().move_by(1);
     Ok(())
 }
 
 pub fn select_all(cx: &mut Cx) -> Result<(), Error> {
-    let names = cx.session.tabs.active().listing().visible_names();
-    cx.session
-        .selection
-        .insert_all(cx.session.tabs.active().cwd(), names);
+    cx.session.tab_mut().select_all();
     Ok(())
 }
 
 pub fn invert_selection(cx: &mut Cx) -> Result<(), Error> {
-    let names = cx.session.tabs.active().listing().visible_names();
-    cx.session
-        .selection
-        .toggle(cx.session.tabs.active().cwd(), names);
+    cx.session.tab_mut().invert_selection();
     Ok(())
 }
 
 pub fn clear_selection(cx: &mut Cx) -> Result<(), Error> {
-    cx.session.selection.clear();
+    cx.session.tab_mut().clear_selection();
     Ok(())
 }
 
 pub fn select(cx: &mut Cx, rest: &str) -> Result<(), Error> {
-    let names = matching_names(cx, rest)?;
-    cx.session
-        .selection
-        .insert_all(cx.session.tabs.active().cwd(), names);
-    Ok(())
+    cx.session.tab_mut().select_matching(rest)
 }
 
 pub fn unselect(cx: &mut Cx, rest: &str) -> Result<(), Error> {
-    let names = matching_names(cx, rest)?;
-    cx.session
-        .selection
-        .remove_all(cx.session.tabs.active().cwd(), names);
-    Ok(())
-}
-
-fn matching_names(cx: &Cx, pattern: &str) -> Result<Vec<OsString>, Error> {
-    let names = cx.session.tabs.active().listing().matching_names(pattern);
-    if names.is_empty() {
-        return Err(Error::NoMatch(pattern.to_owned()));
-    }
-    Ok(names)
+    cx.session.tab_mut().unselect_matching(rest)
 }
 
 // ---- Transfer ----
 
 pub fn copy(cx: &mut Cx, rest: &str) -> Result<(), Error> {
-    let sources = cx.session.targets().paths;
+    let sources = cx.session.tab().targets().paths;
     if rest.is_empty() {
         cx.session.set_clipboard(sources, false);
         return Ok(());
@@ -83,7 +56,7 @@ pub fn copy(cx: &mut Cx, rest: &str) -> Result<(), Error> {
 }
 
 pub fn cut(cx: &mut Cx) -> Result<(), Error> {
-    let paths = cx.session.targets().paths;
+    let paths = cx.session.tab().targets().paths;
     cx.session.set_clipboard(paths, true);
     Ok(())
 }
@@ -100,7 +73,7 @@ pub fn clear_clipboard(cx: &mut Cx) -> Result<(), Error> {
 
 pub fn move_into(cx: &mut Cx, rest: &str) -> Result<(), Error> {
     let dest = destination(cx, "move", rest)?;
-    let sources = cx.session.targets().paths;
+    let sources = cx.session.tab().targets().paths;
     if !sources.is_empty() {
         cx.session.jobs.start(JobRequest::Move { sources, dest });
     }
@@ -118,7 +91,7 @@ fn destination(cx: &Cx, verb: &str, raw: &str) -> Result<PathBuf, Error> {
 // ---- Removal ----
 
 pub fn trash(cx: &mut Cx) -> Result<(), Error> {
-    let targets = cx.session.targets();
+    let targets = cx.session.tab().targets();
     if targets.paths.is_empty() {
         return Ok(());
     }
@@ -135,7 +108,7 @@ pub fn trash(cx: &mut Cx) -> Result<(), Error> {
 }
 
 pub fn delete(cx: &mut Cx) -> Result<(), Error> {
-    let targets = cx.session.targets();
+    let targets = cx.session.tab().targets();
     if targets.paths.is_empty() {
         return Ok(());
     }

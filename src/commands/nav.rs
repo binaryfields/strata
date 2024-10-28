@@ -100,6 +100,28 @@ pub fn pwd(cx: &mut Cx) -> Result<(), Error> {
     Ok(())
 }
 
+// ---- Tabs ----
+
+pub fn tab_new(cx: &mut Cx) -> Result<(), Error> {
+    cx.session.tabs.open()
+}
+
+pub fn tab_close(cx: &mut Cx) -> Result<(), Error> {
+    cx.session.tabs.close()
+}
+
+pub fn switch_tab(cx: &mut Cx, delta: isize) -> Result<(), Error> {
+    cx.session.tabs.switch_by(delta)
+}
+
+pub fn tab(cx: &mut Cx, rest: &str) -> Result<(), Error> {
+    let count = cx.session.tabs.len();
+    match rest.parse::<usize>() {
+        Ok(number) if (1..=count).contains(&number) => cx.session.tabs.switch_to(number - 1),
+        _ => Err(Error::Other(format!("tab: expected 1-{count}"))),
+    }
+}
+
 // ---- Search ----
 
 pub fn filter(cx: &mut Cx, rest: &str) -> Result<(), Error> {

@@ -1,4 +1,4 @@
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::path::Path;
 
 use super::pattern::{matches_filter, matches_glob, matches_search};
@@ -16,17 +16,16 @@ pub struct Listing {
 }
 
 impl Listing {
-    pub(super) fn new(snapshot: DirSnapshot) -> Listing {
-        let len = snapshot.entries.len();
+    pub(super) fn new(snapshot: DirSnapshot, focus: Option<&OsStr>) -> Listing {
         let mut listing = Listing {
-            snapshot,
-            visible: (0..len).collect(),
+            snapshot: DirSnapshot::default(),
+            visible: Vec::new(),
             cursor: None,
             offset: 0,
             filter: None,
             search: None,
         };
-        listing.move_to(0);
+        listing.reload(snapshot, focus);
         listing
     }
 
@@ -165,13 +164,15 @@ impl Listing {
             .map(|&index| self.snapshot.entries[index].name.as_os_str())
     }
 
-    pub fn matching_names(&self, pattern: &str) -> Vec<OsString> {
-        self.visible
-            .iter()
-            .map(|&index| &self.snapshot.entries[index].name)
+    pub fn matching(&self, pattern: &str) -> Result<Vec<&OsStr>, Error> {
+        let names: Vec<&OsStr> = self
+            .visible_names()
             .filter(|name| matches_glob(name, pattern))
-            .cloned()
-            .collect()
+            .collect();
+        match names.is_empty() {
+            true => Err(Error::NoMatch(pattern.to_owned())),
+            false => Ok(names),
+        }
     }
 
     fn position(&self, name: &OsStr) -> Option<usize> {

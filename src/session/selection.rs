@@ -67,10 +67,6 @@ impl Selection {
             .take_while(|dir| !dir.is_symlink())
             .any(|dir| self.paths.contains(dir))
     }
-
-    pub fn is_empty(&self) -> bool {
-        self.paths.is_empty()
-    }
 }
 
 pub struct Targets {

@@ -61,6 +61,10 @@ impl Key {
                 key.code = Code::Char(c.to_ascii_lowercase());
             }
             Code::Char(c) if !c.is_ascii_alphabetic() => key.mods.shift = false,
+            Code::Tab | Code::BackTab if self.mods.shift => {
+                key.mods.shift = false;
+                key.code = Code::BackTab;
+            }
             _ => {}
         }
         key
