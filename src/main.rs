@@ -10,7 +10,7 @@ mod commands;
 mod config;
 mod error;
 mod files;
-mod job;
+mod jobs;
 mod key;
 mod md;
 mod open;

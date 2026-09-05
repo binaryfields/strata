@@ -5,7 +5,7 @@ use self::inspector::Inspector;
 use crate::config::Config;
 use crate::error::Error;
 use crate::files::{Ownership, Preview};
-use crate::ops::Jobs;
+use crate::jobs::Jobs;
 
 pub use clipboard::Clipboard;
 pub use history::History;

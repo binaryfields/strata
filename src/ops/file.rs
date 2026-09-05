@@ -5,7 +5,8 @@ use std::path::Path;
 use crate::error::Error;
 
 pub fn rename(dir: &Path, from: &OsStr, to: &str) -> Result<OsString, Error> {
-    if fs::symlink_metadata(dir.join(to)).is_ok() {
+    let recased = from.to_string_lossy().to_lowercase() == to.to_lowercase();
+    if fs::symlink_metadata(dir.join(to)).is_ok() && !(recased && same_file(dir, from, to)) {
         return Err(Error::NameTaken(to.to_owned()));
     }
     match fs::rename(dir.join(from), dir.join(to)) {
@@ -37,4 +38,16 @@ pub fn create(dir: &Path, text: &str) -> Result<Option<OsString>, Error> {
             error: err.to_string(),
         }),
     }
+}
+
+#[cfg(unix)]
+fn same_file(dir: &Path, a: &OsStr, b: &str) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let id = |path| fs::symlink_metadata(path).map(|meta| (meta.dev(), meta.ino()));
+    matches!((id(dir.join(a)), id(dir.join(b))), (Ok(a), Ok(b)) if a == b)
+}
+
+#[cfg(not(unix))]
+fn same_file(_dir: &Path, _a: &OsStr, _b: &str) -> bool {
+    false
 }

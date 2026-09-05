@@ -5,7 +5,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
 use crate::files::{EntryKind, FileEntry, Ownership};
-use crate::job::JobProgress;
+use crate::jobs::JobProgress;
 use crate::session::Session;
 use crate::text::{display_width, format_size_compact, format_time, truncate_to_width};
 use crate::ui::theme;

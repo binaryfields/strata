@@ -9,7 +9,7 @@ use self::help::Help;
 use self::path_bar::PathBar;
 use self::prompt::{Confirm, Input, Prompt};
 use self::status_bar::StatusBar;
-use crate::job::JobRequest;
+use crate::jobs::JobRequest;
 use crate::key::Key;
 use crate::session::{History, Session};
 

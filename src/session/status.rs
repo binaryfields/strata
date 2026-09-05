@@ -2,7 +2,7 @@ use std::fmt;
 
 use crate::error::Error;
 use crate::files::{Sort, SortKey};
-use crate::job::JobOutcome;
+use crate::jobs::JobOutcome;
 
 pub enum Status {
     HiddenFiles { shown: bool },

@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 
-use crate::job::JobRequest;
+use crate::jobs::JobRequest;
 use crate::key::Key;
 use crate::session::History;
 

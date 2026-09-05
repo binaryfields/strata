@@ -5,7 +5,7 @@ use ratatui::text::Line;
 use ratatui::widgets::Widget;
 
 use super::PromptEvent;
-use crate::job::JobRequest;
+use crate::jobs::JobRequest;
 use crate::key::{Code, Key, Modifiers};
 use crate::text::{display_width, truncate_to_width};
 use crate::ui::theme;

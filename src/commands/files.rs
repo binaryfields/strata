@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use super::{prompt, Cx};
 use crate::error::Error;
-use crate::job::JobRequest;
+use crate::jobs::{Action, JobRequest};
 use crate::session::Status;
 use crate::ui::InputKind;
 use crate::{ops, path};
@@ -50,7 +50,10 @@ pub fn copy(cx: &mut Cx, rest: &str) -> Result<(), Error> {
     }
     let dest = destination(cx, "copy", rest)?;
     if !sources.is_empty() {
-        cx.session.jobs.start(JobRequest::Copy { sources, dest });
+        cx.session.jobs.start(JobRequest {
+            action: Action::Copy { into: dest },
+            sources,
+        });
     }
     Ok(())
 }
@@ -75,7 +78,10 @@ pub fn move_into(cx: &mut Cx, rest: &str) -> Result<(), Error> {
     let dest = destination(cx, "move", rest)?;
     let sources = cx.session.tab().targets().paths;
     if !sources.is_empty() {
-        cx.session.jobs.start(JobRequest::Move { sources, dest });
+        cx.session.jobs.start(JobRequest {
+            action: Action::Move { into: dest },
+            sources,
+        });
     }
     Ok(())
 }
@@ -96,7 +102,8 @@ pub fn trash(cx: &mut Cx) -> Result<(), Error> {
         return Ok(());
     }
     let question = format!("trash {targets}");
-    let request = JobRequest::Trash {
+    let request = JobRequest {
+        action: Action::Trash,
         sources: targets.paths,
     };
     if cx.session.config().ops.confirm_trash {
@@ -113,7 +120,8 @@ pub fn delete(cx: &mut Cx) -> Result<(), Error> {
         return Ok(());
     }
     let question = format!("delete {targets}");
-    let request = JobRequest::Delete {
+    let request = JobRequest {
+        action: Action::Delete,
         sources: targets.paths,
     };
     cx.screen
