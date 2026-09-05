@@ -35,6 +35,7 @@ pub struct PreviewOptions {
     pub list: ListOptions,
     pub max_bytes: usize,
     pub tab_width: usize,
+    pub markdown: bool,
 }
 
 fn read_body(path: &Path, entry: &FileEntry, options: &PreviewOptions) -> Body {

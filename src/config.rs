@@ -45,6 +45,7 @@ impl Config {
             list: self.list_options(),
             max_bytes: self.preview.max_bytes,
             tab_width: self.preview.tab_width,
+            markdown: self.preview.markdown,
         })
     }
 
@@ -106,6 +107,7 @@ pub struct PreviewConfig {
     pub enabled: bool,
     pub max_bytes: usize,
     pub tab_width: usize,
+    pub markdown: bool,
 }
 
 impl Default for PreviewConfig {
@@ -114,6 +116,7 @@ impl Default for PreviewConfig {
             enabled: true,
             max_bytes: 64 * 1024,
             tab_width: 4,
+            markdown: true,
         }
     }
 }

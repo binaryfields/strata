@@ -1,6 +1,7 @@
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Modifier, Style, Stylize};
 
 use crate::files::{EntryKind, FileEntry, LinkState};
+use crate::md::RunKind;
 use crate::session::Status;
 use crate::ui::browse::Marker;
 
@@ -12,6 +13,9 @@ pub const BROKEN_LINK: Color = Color::Red;
 pub const SYMLINK: Color = Color::Cyan;
 pub const DIR: Color = Color::Blue;
 pub const EXECUTABLE: Color = Color::Green;
+
+pub const MARKDOWN_ACCENT: Color = Color::Blue;
+pub const MARKDOWN_CODE: Color = Color::Cyan;
 
 pub const ERROR: Color = Color::Red;
 pub const NOTICE: Color = Color::Cyan;
@@ -55,6 +59,19 @@ pub fn entry(entry: &FileEntry) -> Style {
             EntryKind::File if entry.is_executable() => Style::new().fg(EXECUTABLE),
             _ => Style::new(),
         }
+    }
+}
+
+pub fn markdown(kind: RunKind) -> Style {
+    match kind {
+        RunKind::Plain => Style::new(),
+        RunKind::Heading => Style::new().fg(MARKDOWN_ACCENT).bold(),
+        RunKind::Emph => Style::new().italic(),
+        RunKind::Strong => Style::new().bold(),
+        RunKind::Code => Style::new().fg(MARKDOWN_CODE),
+        RunKind::Quote => Style::new().fg(MARKDOWN_ACCENT),
+        RunKind::Link => Style::new().fg(MARKDOWN_ACCENT).underlined(),
+        RunKind::Dim => Style::new().dim(),
     }
 }
 

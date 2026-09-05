@@ -11,6 +11,7 @@ dirs_first = true
 enabled = true
 max_bytes = 65536
 tab_width = 4
+markdown = true
 
 [ops]
 confirm_trash = true

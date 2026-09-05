@@ -21,6 +21,11 @@ pub fn truncate_to_width(s: &str, max: usize) -> String {
     format!("{}~", &s[..fitting_len(s, max - 1)])
 }
 
+pub fn split_at_width(s: &str, max: usize) -> (&str, &str) {
+    let first = s.graphemes(true).next().map_or(0, str::len);
+    s.split_at(fitting_len(s, max).max(first))
+}
+
 fn fitting_len(s: &str, max: usize) -> usize {
     let mut used = 0;
     s.grapheme_indices(true)

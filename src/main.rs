@@ -12,6 +12,7 @@ mod error;
 mod files;
 mod job;
 mod key;
+mod md;
 mod open;
 mod ops;
 mod path;

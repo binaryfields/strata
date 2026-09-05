@@ -1,12 +1,13 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Style, Stylize};
-use ratatui::text::{Line, Text};
+use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::Widget;
 
 use super::list::FileList;
 use super::marker::Markers;
 use crate::files::{Body, FileContent, Preview};
+use crate::md;
 use crate::text::{format_size, truncate_to_width};
 use crate::ui::theme;
 
@@ -64,6 +65,23 @@ fn render_file(content: &FileContent, area: Rect, buf: &mut Buffer) {
                 .iter()
                 .take(area.height as usize)
                 .map(|l| Line::from(format!(" {}", truncate_to_width(l, width))))
+                .collect();
+            Text::from(text).render(area, buf);
+        }
+        FileContent::Markdown(doc) => {
+            let width = (area.width as usize).saturating_sub(2);
+            let rows = area.height as usize;
+            let text: Vec<Line> = md::layout(doc, width, rows)
+                .into_iter()
+                .take(rows)
+                .map(|line| {
+                    let mut spans = vec![Span::raw(" ")];
+                    spans.extend(
+                        line.into_iter()
+                            .map(|run| Span::styled(run.text, theme::markdown(run.kind))),
+                    );
+                    Line::from(spans)
+                })
                 .collect();
             Text::from(text).render(area, buf);
         }

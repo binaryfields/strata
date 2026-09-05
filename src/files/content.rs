@@ -3,12 +3,14 @@ use std::io::{self, Read};
 use std::path::Path;
 
 use super::PreviewOptions;
+use crate::md;
 use crate::text::display_width;
 
 const SNIFF_BYTES: usize = 8 * 1024;
 
 pub enum FileContent {
     Text(Vec<String>),
+    Markdown(md::Doc),
     Binary { size: u64 },
 }
 
@@ -19,9 +21,17 @@ impl FileContent {
             return Ok(FileContent::Binary { size });
         }
         let text = String::from_utf8_lossy(&bytes);
+        if options.markdown && is_markdown(path) {
+            return Ok(FileContent::Markdown(md::parse(&text)));
+        }
         let lines = text.lines().map(|l| expand_tabs(l, options.tab_width));
         Ok(FileContent::Text(lines.collect()))
     }
+}
+
+fn is_markdown(path: &Path) -> bool {
+    let lossy = path.to_string_lossy().to_lowercase();
+    lossy.ends_with(".md") || lossy.ends_with(".markdown")
 }
 
 fn expand_tabs(line: &str, tab_width: usize) -> String {
