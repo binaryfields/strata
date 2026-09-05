@@ -1,5 +1,6 @@
 use std::io;
 use std::panic;
+use std::thread;
 use std::time::Duration;
 
 use crossterm::event::{
@@ -20,9 +21,12 @@ pub struct TerminalGuard;
 impl TerminalGuard {
     pub fn new() -> io::Result<TerminalGuard> {
         let default_hook = panic::take_hook();
+        let ui_thread = thread::current().id();
         panic::set_hook(Box::new(move |info| {
-            restore();
-            default_hook(info);
+            if thread::current().id() == ui_thread {
+                restore();
+                default_hook(info);
+            }
         }));
         setup()?;
         Ok(TerminalGuard)

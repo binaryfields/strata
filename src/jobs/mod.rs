@@ -29,6 +29,10 @@ impl Jobs {
         self.running.is_empty()
     }
 
+    pub fn len(&self) -> usize {
+        self.running.len()
+    }
+
     pub fn progress(&self) -> Option<JobProgress> {
         let job = self.running.first()?;
         Some(job.worker.progress(self.running.len() - 1))
@@ -62,6 +66,8 @@ struct Job {
 
 impl Job {
     fn join(self) -> JobOutcome {
-        self.thread.join().unwrap_or_else(|_| self.worker.crashed())
+        self.thread
+            .join()
+            .unwrap_or_else(|panic| self.worker.crashed(&*panic))
     }
 }

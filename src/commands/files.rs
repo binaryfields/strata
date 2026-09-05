@@ -5,7 +5,7 @@ use super::{prompt, Cx};
 use crate::error::Error;
 use crate::jobs::{Action, JobRequest};
 use crate::session::Status;
-use crate::ui::InputKind;
+use crate::ui::{InputKind, Proposal};
 use crate::{ops, path};
 
 // ---- Selection ----
@@ -107,7 +107,8 @@ pub fn trash(cx: &mut Cx) -> Result<(), Error> {
         sources: targets.paths,
     };
     if cx.session.config().ops.confirm_trash {
-        cx.screen.open_confirm(question, "? y/n", request);
+        cx.screen
+            .open_confirm(question, "? y/n", Proposal::Start(request));
     } else {
         cx.session.jobs.start(request);
     }
@@ -125,7 +126,7 @@ pub fn delete(cx: &mut Cx) -> Result<(), Error> {
         sources: targets.paths,
     };
     cx.screen
-        .open_confirm(question, " permanently? y/n", request);
+        .open_confirm(question, " permanently? y/n", Proposal::Start(request));
     Ok(())
 }
 

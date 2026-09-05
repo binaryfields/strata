@@ -18,7 +18,12 @@ pub enum PromptEvent {
     Moved(InputKind, isize),
     Submitted(InputKind, String),
     Cancelled(InputKind),
-    Accepted(JobRequest),
+    Accepted(Proposal),
+}
+
+pub enum Proposal {
+    Start(JobRequest),
+    Quit,
 }
 
 pub enum Prompt {

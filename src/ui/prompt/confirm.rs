@@ -4,8 +4,7 @@ use ratatui::style::Style;
 use ratatui::text::Line;
 use ratatui::widgets::Widget;
 
-use super::PromptEvent;
-use crate::jobs::JobRequest;
+use super::{PromptEvent, Proposal};
 use crate::key::{Code, Key, Modifiers};
 use crate::text::{display_width, truncate_to_width};
 use crate::ui::theme;
@@ -13,15 +12,15 @@ use crate::ui::theme;
 pub struct Confirm {
     question: String,
     ending: &'static str,
-    request: JobRequest,
+    proposal: Proposal,
 }
 
 impl Confirm {
-    pub fn new(question: String, ending: &'static str, request: JobRequest) -> Confirm {
+    pub fn new(question: String, ending: &'static str, proposal: Proposal) -> Confirm {
         Confirm {
             question,
             ending,
-            request,
+            proposal,
         }
     }
 
@@ -36,6 +35,6 @@ impl Confirm {
     pub fn key(self, key: Key) -> Option<PromptEvent> {
         let plain = key.mods == Modifiers::default();
         let accepted = plain && matches!(key.code, Code::Char('y') | Code::Enter);
-        accepted.then_some(PromptEvent::Accepted(self.request))
+        accepted.then_some(PromptEvent::Accepted(self.proposal))
     }
 }

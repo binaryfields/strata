@@ -1,10 +1,13 @@
-use std::path::Path;
+use std::any::Any;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use super::{Action, JobOutcome, JobProgress, JobRequest};
 use crate::ops::{self, Failure, Fault};
 use crate::path;
+
+const TRASH_BATCH: usize = 25;
 
 pub struct Worker {
     request: JobRequest,
@@ -29,16 +32,22 @@ impl Worker {
             outcome.cancelled = true;
             return outcome;
         }
-        for src in &self.request.sources {
-            match self.item(src) {
-                Ok(()) => outcome.done += 1,
-                Err(Fault::Failed(failures)) => outcome.failures.extend(failures),
-                Err(Fault::Cancelled) => {
-                    outcome.cancelled = true;
-                    break;
+        let batch_size = match self.request.action {
+            Action::Trash => TRASH_BATCH,
+            Action::Copy { .. } | Action::Move { .. } | Action::Delete => 1,
+        };
+        for batch in self.request.sources.chunks(batch_size) {
+            for result in self.batch(batch) {
+                match result {
+                    Ok(()) => outcome.done += 1,
+                    Err(Fault::Failed(failures)) => outcome.failures.extend(failures),
+                    Err(Fault::Cancelled) => {
+                        outcome.cancelled = true;
+                        return outcome;
+                    }
                 }
+                self.tally().items += 1;
             }
-            self.tally().items += 1;
         }
         outcome
     }
@@ -62,14 +71,19 @@ impl Worker {
         Ok(())
     }
 
-    fn item(&self, src: &Path) -> Result<(), Fault> {
-        self.step(0)?;
+    fn batch(&self, sources: &[PathBuf]) -> Vec<Result<(), Fault>> {
+        if let Err(cancelled) = self.step(0) {
+            return vec![Err(cancelled)];
+        }
         let step = &mut |bytes| self.step(bytes);
+        let each = |run: &mut dyn FnMut(&Path) -> Result<(), Fault>| {
+            sources.iter().map(|src| run(src)).collect()
+        };
         match &self.request.action {
-            Action::Copy { into } => ops::copy(src, into, step),
-            Action::Move { into } => ops::move_to(src, into, step),
-            Action::Trash => ops::trash(src),
-            Action::Delete => ops::delete(src, step),
+            Action::Copy { into } => each(&mut |src| ops::copy(src, into, step)),
+            Action::Move { into } => each(&mut |src| ops::move_to(src, into, step)),
+            Action::Trash => ops::trash(sources, step),
+            Action::Delete => each(&mut |src| ops::delete(src, step)),
         }
     }
 
@@ -104,11 +118,16 @@ impl Worker {
         }
     }
 
-    pub fn crashed(&self) -> JobOutcome {
+    pub fn crashed(&self, panic: &(dyn Any + Send)) -> JobOutcome {
+        let reason = match (panic.downcast_ref::<&str>(), panic.downcast_ref::<String>()) {
+            (Some(reason), _) => reason,
+            (None, Some(reason)) => reason.as_str(),
+            (None, None) => "unknown",
+        };
         let mut outcome = self.outcome();
         outcome.failures.push(Failure {
             name: self.request.action.label().to_owned(),
-            message: "stopped unexpectedly".to_owned(),
+            message: format!("stopped unexpectedly: {reason}"),
         });
         outcome
     }

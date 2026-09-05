@@ -9,11 +9,10 @@ use self::help::Help;
 use self::path_bar::PathBar;
 use self::prompt::{Confirm, Input, Prompt};
 use self::status_bar::StatusBar;
-use crate::jobs::JobRequest;
 use crate::key::Key;
 use crate::session::{History, Session};
 
-pub use prompt::{InputKind, PromptEvent};
+pub use prompt::{InputKind, PromptEvent, Proposal};
 
 mod browse;
 mod help;
@@ -82,8 +81,8 @@ impl Screen {
         self.prompt = Some(Prompt::Input(Input::new(kind, text)));
     }
 
-    pub fn open_confirm(&mut self, question: String, ending: &'static str, request: JobRequest) {
-        self.prompt = Some(Prompt::Confirm(Confirm::new(question, ending, request)));
+    pub fn open_confirm(&mut self, question: String, ending: &'static str, proposal: Proposal) {
+        self.prompt = Some(Prompt::Confirm(Confirm::new(question, ending, proposal)));
     }
 
     pub fn prompt_key(&mut self, key: Key, history: &History) -> Option<PromptEvent> {

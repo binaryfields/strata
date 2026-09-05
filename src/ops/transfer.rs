@@ -1,8 +1,8 @@
-use std::fs;
+use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
-use super::{delete, Fault, Step};
+use super::{delete, sys, Fault, Step};
 
 const CHUNK_SIZE: usize = 1024 * 1024;
 
@@ -13,30 +13,26 @@ pub fn copy(src: &Path, into: &Path, step: Step) -> Result<(), Fault> {
 }
 
 pub fn move_to(src: &Path, into: &Path, step: Step) -> Result<(), Fault> {
-    let dest = destination(src, into)?;
-    match fs::rename(src, &dest) {
-        Err(err) if err.kind() == ErrorKind::CrossesDevices => {
-            copy_tree(src, &dest, step)?;
-            delete(src, step)
+    loop {
+        let dest = destination(src, into)?;
+        match sys::rename_new(src, &dest) {
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
+            Err(err) if err.kind() == ErrorKind::CrossesDevices => {
+                copy_tree(src, &dest, step)?;
+                return delete(src, &mut |_| Ok(()));
+            }
+            renamed => return renamed.map_err(|err| Fault::at(src, err)),
         }
-        renamed => renamed.map_err(|err| Fault::at(src, err)),
     }
 }
 
 // ---- Measuring ----
 
-#[cfg(unix)]
 pub fn needs_copy(src: &Path, into: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
     match (fs::symlink_metadata(src), fs::metadata(into)) {
-        (Ok(src), Ok(into)) => src.dev() != into.dev(),
+        (Ok(src), Ok(into)) => !sys::same_disk(&src, &into),
         _ => false,
     }
-}
-
-#[cfg(not(unix))]
-pub fn needs_copy(_src: &Path, _into: &Path) -> bool {
-    false
 }
 
 pub fn size(path: &Path, step: Step) -> Result<u64, Fault> {
@@ -117,47 +113,60 @@ fn copy_tree(src: &Path, dest: &Path, step: Step) -> Result<(), Fault> {
     let meta = fs::symlink_metadata(src).map_err(failed)?;
     if meta.is_symlink() {
         let target = fs::read_link(src).map_err(failed)?;
-        return symlink(&target, dest).map_err(failed);
-    }
-    if meta.is_file() {
-        copy_file(src, dest, step)?;
+        symlink(&target, dest).map_err(failed)
     } else if meta.is_dir() {
-        fs::create_dir(dest).map_err(failed)?;
-        Fault::collect(fs::read_dir(src).map_err(failed)?, |entry| {
-            let entry = entry.map_err(failed)?;
-            copy_tree(&entry.path(), &dest.join(entry.file_name()), step)
-        })?;
+        copy_dir(src, dest, &meta, step)
+    } else if meta.is_file() {
+        copy_file(src, dest, step)
     } else {
-        return Err(Fault::at(src, "not a regular file"));
+        Err(Fault::at(src, "not a regular file"))
     }
-    let _ = fs::set_permissions(dest, meta.permissions());
-    Ok(())
 }
 
-fn copy_file(src: &Path, dest: &Path, step: Step) -> Result<(), Fault> {
-    let mut reader = fs::File::open(src).map_err(|err| Fault::at(src, err))?;
-    let mut writer = fs::File::create_new(dest).map_err(|err| Fault::at(dest, err))?;
-    let copied = copy_bytes(&mut reader, &mut writer, dest, step);
-    if copied.is_err() {
-        let _ = fs::remove_file(dest);
+fn copy_dir(src: &Path, dest: &Path, meta: &fs::Metadata, step: Step) -> Result<(), Fault> {
+    let failed = |err| Fault::at(src, err);
+    let entries = fs::read_dir(src).map_err(failed)?;
+    sys::create_dir(dest).map_err(failed)?;
+    let copied = Fault::collect(entries, |entry| {
+        let entry = entry.map_err(failed)?;
+        copy_tree(&entry.path(), &dest.join(entry.file_name()), step)
+    });
+    if let (Ok(from), Ok(to)) = (sys::open(src), sys::open(dest)) {
+        sys::copy_xattrs(&from, &to);
+        sys::finish(&to, meta);
     }
     copied
 }
 
-fn copy_bytes(
-    reader: &mut impl Read,
-    writer: &mut impl Write,
-    dest: &Path,
-    step: Step,
-) -> Result<(), Fault> {
+fn copy_file(src: &Path, dest: &Path, step: Step) -> Result<(), Fault> {
+    let failed = |err| Fault::at(src, err);
+    let from = sys::open(src).map_err(failed)?;
+    let meta = from.metadata().map_err(failed)?;
+    if meta.len() >= CHUNK_SIZE as u64 && sys::clone_file(&from, dest) {
+        return step(meta.len());
+    }
+    let to = sys::create_file(dest).map_err(|err| Fault::at(dest, err))?;
+    sys::copy_xattrs(&from, &to);
+    let copied = match sys::clone_data(&from, &to) {
+        true => step(meta.len()),
+        false => copy_bytes(&from, &to, dest, step),
+    };
+    match copied {
+        Ok(()) => sys::finish(&to, &meta),
+        Err(_) => drop(fs::remove_file(dest)),
+    }
+    copied
+}
+
+fn copy_bytes(mut from: &File, mut to: &File, dest: &Path, step: Step) -> Result<(), Fault> {
     let failed = |err| Fault::at(dest, err);
     let mut buf = vec![0u8; CHUNK_SIZE];
     loop {
-        let n = reader.read(&mut buf).map_err(failed)?;
+        let n = from.read(&mut buf).map_err(failed)?;
         if n == 0 {
             return Ok(());
         }
-        writer.write_all(&buf[..n]).map_err(failed)?;
+        to.write_all(&buf[..n]).map_err(failed)?;
         step(n as u64)?;
     }
 }

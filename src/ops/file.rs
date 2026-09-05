@@ -1,20 +1,36 @@
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 
+use super::sys;
 use crate::error::Error;
 
 pub fn rename(dir: &Path, from: &OsStr, to: &str) -> Result<OsString, Error> {
-    let recased = from.to_string_lossy().to_lowercase() == to.to_lowercase();
-    if fs::symlink_metadata(dir.join(to)).is_ok() && !(recased && same_file(dir, from, to)) {
-        return Err(Error::NameTaken(to.to_owned()));
-    }
-    match fs::rename(dir.join(from), dir.join(to)) {
+    let (src, dest) = (dir.join(from), dir.join(to));
+    let renamed = match sys::rename_new(&src, &dest) {
+        Err(err) if err.kind() == ErrorKind::AlreadyExists => {
+            if !only_case_differs(&src, &dest) {
+                return Err(Error::NameTaken(to.to_owned()));
+            }
+            fs::rename(&src, &dest)
+        }
+        renamed => renamed,
+    };
+    match renamed {
         Ok(()) => Ok(to.into()),
         Err(err) => Err(Error::Failed {
             action: "rename",
             error: err.to_string(),
         }),
+    }
+}
+
+fn only_case_differs(a: &Path, b: &Path) -> bool {
+    let lowered = |path: &Path| path.to_string_lossy().to_lowercase();
+    match (fs::symlink_metadata(a), fs::symlink_metadata(b)) {
+        (Ok(meta_a), Ok(meta_b)) => lowered(a) == lowered(b) && sys::same_file(&meta_a, &meta_b),
+        _ => false,
     }
 }
 
@@ -38,16 +54,4 @@ pub fn create(dir: &Path, text: &str) -> Result<Option<OsString>, Error> {
             error: err.to_string(),
         }),
     }
-}
-
-#[cfg(unix)]
-fn same_file(dir: &Path, a: &OsStr, b: &str) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let id = |path| fs::symlink_metadata(path).map(|meta| (meta.dev(), meta.ino()));
-    matches!((id(dir.join(a)), id(dir.join(b))), (Ok(a), Ok(b)) if a == b)
-}
-
-#[cfg(not(unix))]
-fn same_file(_dir: &Path, _a: &OsStr, _b: &str) -> bool {
-    false
 }

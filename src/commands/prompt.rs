@@ -1,8 +1,8 @@
-use super::{files, registry, Cx};
+use super::{files, registry, Control, Cx};
 use crate::error::Error;
 use crate::key::Key;
 use crate::session::Session;
-use crate::ui::{InputKind, PromptEvent};
+use crate::ui::{InputKind, PromptEvent, Proposal};
 
 pub fn open_or_submit(cx: &mut Cx, kind: InputKind, text: String, rest: &str) -> Result<(), Error> {
     if rest.is_empty() {
@@ -33,7 +33,8 @@ fn react(cx: &mut Cx, event: PromptEvent) -> Result<(), Error> {
         PromptEvent::Moved(kind, delta) => steer(cx.session, &kind, delta),
         PromptEvent::Submitted(kind, text) => return finish(cx, kind, text),
         PromptEvent::Cancelled(kind) => update(cx.session, &kind, ""),
-        PromptEvent::Accepted(request) => cx.session.jobs.start(request),
+        PromptEvent::Accepted(Proposal::Start(request)) => cx.session.jobs.start(request),
+        PromptEvent::Accepted(Proposal::Quit) => cx.control = Control::Quit,
     }
     Ok(())
 }

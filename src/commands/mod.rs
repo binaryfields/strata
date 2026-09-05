@@ -3,7 +3,7 @@ use std::process::Command;
 use crate::error::Error;
 use crate::key::{Code, Key, Modifiers};
 use crate::session::Session;
-use crate::ui::{InputKind, Screen};
+use crate::ui::{InputKind, Proposal, Screen};
 
 pub use keymap::Keymap;
 
@@ -82,7 +82,15 @@ pub fn command_line(cx: &mut Cx) -> Result<(), Error> {
 }
 
 pub fn quit(cx: &mut Cx) -> Result<(), Error> {
-    cx.control = Control::Quit;
+    match cx.session.jobs.len() {
+        0 => cx.control = Control::Quit,
+        1 => cx
+            .screen
+            .open_confirm("cancel 1 job and quit".to_owned(), "? y/n", Proposal::Quit),
+        n => cx
+            .screen
+            .open_confirm(format!("cancel {n} jobs and quit"), "? y/n", Proposal::Quit),
+    }
     Ok(())
 }
 
